@@ -8,3 +8,7 @@
 
 # Firebase emulators
 *-debug.log
+
+# Playwright
+/test-results/
+/playwright-report/
