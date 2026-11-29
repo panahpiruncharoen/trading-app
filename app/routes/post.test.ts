@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { getDoc, setDoc } from "firebase/firestore"
 import { deleteObject, uploadBytes } from "firebase/storage"
-import { clientAction } from "~/routes/post"
+import { clientAction, clientLoader } from "~/routes/post"
 
 const auth = vi.hoisted(() => ({ authStateReady: async () => {}, currentUser: null as { uid: string } | null }))
 
@@ -70,7 +70,19 @@ describe("post clientAction", () => {
 
   it("rejects files that aren't images or are 5 MB or more", async () => {
     expect(await submit(valid, [image("notes.txt", 10, "text/plain")])).toBe("Images must be image files under 5 MB")
-    expect(await submit(valid, [image("big.png", 5 * 1024 * 1024 + 1)])).toBe("Images must be image files under 5 MB")
+    // storage.rules only accepts files under 5 MB, so exactly 5 MB must be caught here too
+    expect(await submit(valid, [image("big.png", 5 * 1024 * 1024)])).toBe("Images must be image files under 5 MB")
+    expect(setDoc).not.toHaveBeenCalled()
+  })
+
+  it("accepts 5 images just under 5 MB", async () => {
+    redirectsTo(await submit(valid, Array.from({ length: 5 }, () => image("photo.png", 5 * 1024 * 1024 - 1))), "/profile")
+    expect(uploadBytes).toHaveBeenCalledTimes(5)
+  })
+
+  it("trims the title and content", async () => {
+    await submit({ ...valid, title: "  Rice ", content: "\n2 bags of rice  " })
+    expect(vi.mocked(setDoc).mock.calls[0][1]).toMatchObject({ title: "Rice", content: "2 bags of rice" })
   })
 
   it.each(["", "a/b"])("rejects the post id %j", async (postId) => {
@@ -115,5 +127,50 @@ describe("post clientAction", () => {
     expect(await submit(valid, [image(), image()])).toBe("Could not create your post, please try again")
     expect(setDoc).not.toHaveBeenCalled()
     expect(vi.mocked(deleteObject).mock.calls.map(([path]) => path)).toEqual(["images/user1/posts/post1/0"])
+  })
+
+  it("deletes every uploaded image when the post itself can't be saved", async () => {
+    vi.mocked(setDoc).mockRejectedValue(new Error("permission-denied"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(await submit(valid, [image(), image()])).toBe("Could not create your post, please try again")
+    expect(vi.mocked(deleteObject).mock.calls.map(([path]) => path)).toEqual([
+      "images/user1/posts/post1/0",
+      "images/user1/posts/post1/1",
+    ])
+  })
+
+  it("keeps the images when a repeat of the request created the post in the meantime", async () => {
+    vi.mocked(getDoc)
+      .mockResolvedValueOnce({ exists: () => false } as never)
+      .mockResolvedValueOnce({ exists: () => true, data: () => ({ uid: "user1" }) } as never)
+    vi.mocked(setDoc).mockRejectedValue(new Error("permission-denied"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    redirectsTo(await submit(valid, [image()]), "/profile")
+    expect(deleteObject).not.toHaveBeenCalled()
+  })
+
+  it("still creates the post when checking for an earlier copy fails", async () => {
+    vi.mocked(getDoc).mockRejectedValueOnce(new Error("unavailable"))
+    redirectsTo(await submit(valid), "/profile")
+    expect(setDoc).toHaveBeenCalledOnce()
+  })
+
+  it("doesn't treat someone else's post with the same id as already posted", async () => {
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => true, data: () => ({ uid: "user2" }) } as never)
+    vi.mocked(setDoc).mockRejectedValue(new Error("permission-denied"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(await submit(valid, [image()])).toBe("Could not create your post, please try again")
+    expect(vi.mocked(deleteObject).mock.calls.map(([path]) => path)).toEqual(["images/user1/posts/post1/0"])
+  })
+})
+
+describe("post clientLoader", () => {
+  it("sends signed out users to the login page", async () => {
+    auth.currentUser = null
+    redirectsTo(await clientLoader(), "/login")
+  })
+
+  it("lets signed in users stay", async () => {
+    expect(await clientLoader()).toBeUndefined()
   })
 })
