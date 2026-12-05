@@ -263,6 +263,182 @@ describe("chats", () => {
   })
 })
 
+// a gift offered the way app/lib/donations.ts offers one
+function donation(giver: string, overrides: Record<string, unknown> = {}) {
+  return {
+    postId: "req1",
+    postTitle: "Rice",
+    giverUid: giver,
+    requesterUid: "bob",
+    chatId: [giver, "bob"].sort().join(""),
+    attempt: 0,
+    status: "requested",
+    giverSent: false,
+    requesterReceived: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    closedAt: null,
+    ...overrides,
+  }
+}
+
+// an existing donation from alice to bob, in any state
+async function seedDonation(overrides: Record<string, unknown> = {}, id = "req1_alice_0") {
+  await seed(`donations/${id}`, {
+    ...donation("alice"),
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now(),
+    ...overrides,
+  })
+}
+
+function change(db: Firestore, fields: Record<string, unknown>, id = "req1_alice_0") {
+  return updateDoc(doc(db, "donations", id), { updatedAt: serverTimestamp(), ...fields })
+}
+
+describe("donations", () => {
+  beforeEach(async () => {
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
+  })
+
+  it("can be offered for someone else's request", async () => {
+    await assertSucceeds(setDoc(doc(as("alice"), "donations/req1_alice_0"), donation("alice")))
+  })
+
+  it("can't be offered for your own request, as someone else, or for a non-request post", async () => {
+    await assertFails(setDoc(doc(as("bob"), "donations/req1_bob_0"), donation("bob")))
+    await assertFails(setDoc(doc(as("carol"), "donations/req1_alice_0"), donation("alice")))
+    await seed("posts/don1", { uid: "bob", type: "donation", title: "Rice" })
+    await assertFails(setDoc(doc(as("alice"), "donations/don1_alice_0"), donation("alice", { postId: "don1" })))
+    await assertFails(setDoc(doc(as("alice"), "donations/gone_alice_0"), donation("alice", { postId: "gone" })))
+  })
+
+  it("must match the post, the id pattern and the chat between the two users", async () => {
+    const db = as("alice")
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice", { postTitle: "Gold" })))
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice", { requesterUid: "carol" })))
+    await assertFails(setDoc(doc(db, "donations/other"), donation("alice")))
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice", { chatId: "bobalice" })))
+  })
+
+  it("must start as a fresh offer", async () => {
+    const db = as("alice")
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice", { status: "accepted" })))
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice", { giverSent: true })))
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice", { createdAt: Timestamp.fromMillis(0) })))
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice", { quantity: 5 })))
+  })
+
+  it("can't be offered between users who blocked each other", async () => {
+    await seed("users/bob/blocked/alice", { createdAt: Timestamp.now() })
+    await assertFails(setDoc(doc(as("alice"), "donations/req1_alice_0"), donation("alice")))
+    await seed("users/carol/blocked/bob", { createdAt: Timestamp.now() })
+    await assertFails(setDoc(doc(as("carol"), "donations/req1_carol_0"), donation("carol")))
+  })
+
+  it("never has two open offers from the same giver for the same request", async () => {
+    await seedDonation()
+    const db = as("alice")
+    // overwriting the open offer is an update, which the rules don't allow
+    await assertFails(setDoc(doc(db, "donations/req1_alice_0"), donation("alice")))
+    await assertFails(setDoc(doc(db, "donations/req1_alice_1"), donation("alice", { attempt: 1 })))
+    await assertFails(setDoc(doc(db, "donations/req1_alice_2"), donation("alice", { attempt: 2 })))
+  })
+
+  it.each(["rejected", "cancelled", "completed"])("can be offered again once the last one is %s", async (status) => {
+    await seedDonation({ status, closedAt: Timestamp.now() })
+    await assertSucceeds(setDoc(doc(as("alice"), "donations/req1_alice_1"), donation("alice", { attempt: 1 })))
+  })
+
+  it("can only be read by the giver and the requester", async () => {
+    await seedDonation()
+    await assertSucceeds(getDoc(doc(as("alice"), "donations/req1_alice_0")))
+    await assertSucceeds(getDoc(doc(as("bob"), "donations/req1_alice_0")))
+    await assertFails(getDoc(doc(as("carol"), "donations/req1_alice_0")))
+    await assertFails(getDoc(doc(signedOut(), "donations/req1_alice_0")))
+  })
+
+  it("allows the queries the app makes, but not listing every donation", async () => {
+    const db = as("alice")
+    await assertSucceeds(getDocs(query(collection(db, "donations"), where("giverUid", "==", "alice"))))
+    await assertSucceeds(getDocs(query(collection(db, "donations"), where("requesterUid", "==", "alice"))))
+    await assertSucceeds(getDocs(query(collection(db, "donations"), where("giverUid", "==", "alice"), where("postId", "==", "req1"))))
+    await assertFails(getDocs(collection(db, "donations")))
+    await assertFails(getDocs(query(collection(db, "donations"), where("postId", "==", "req1"))))
+  })
+
+  it("can only be accepted or rejected by the requester", async () => {
+    await seedDonation()
+    await assertFails(change(as("alice"), { status: "accepted" }))
+    await assertFails(change(as("carol"), { status: "accepted" }))
+    await assertSucceeds(change(as("bob"), { status: "accepted" }))
+  })
+
+  it("is stamped closed when rejected", async () => {
+    await seedDonation()
+    await assertFails(change(as("bob"), { status: "rejected" }))
+    await assertSucceeds(change(as("bob"), { status: "rejected", closedAt: serverTimestamp() }))
+  })
+
+  it("can't be accepted once the users have blocked each other", async () => {
+    await seedDonation()
+    await seed("users/alice/blocked/bob", { createdAt: Timestamp.now() })
+    await assertFails(change(as("bob"), { status: "accepted" }))
+  })
+
+  it("can't skip states or change who and what it is for", async () => {
+    await seedDonation()
+    await assertFails(change(as("bob"), { status: "completed", closedAt: serverTimestamp() }))
+    await assertFails(change(as("bob"), { status: "accepted", giverSent: true }))
+    await assertFails(change(as("bob"), { status: "accepted", postTitle: "Gold" }))
+    await assertFails(change(as("bob"), { status: "accepted", updatedAt: Timestamp.fromMillis(0) }))
+  })
+
+  it("can be cancelled by either side while open", async () => {
+    await seedDonation({ status: "accepted" })
+    await assertFails(change(as("carol"), { status: "cancelled", closedAt: serverTimestamp() }))
+    await assertSucceeds(change(as("alice"), { status: "cancelled", closedAt: serverTimestamp() }))
+    // closed for good, and kept as history
+    await assertFails(change(as("bob"), { status: "cancelled", closedAt: serverTimestamp() }))
+    await assertFails(change(as("alice"), { giverSent: true }))
+    await assertFails(deleteDoc(doc(as("alice"), "donations/req1_alice_0")))
+  })
+
+  it("becomes disputed instead of cancelled once delivery was confirmed", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    await assertFails(change(as("bob"), { status: "cancelled", closedAt: serverTimestamp() }))
+    await assertSucceeds(change(as("bob"), { status: "disputed" }))
+  })
+
+  it("lets each side confirm only their own half of the delivery", async () => {
+    await seedDonation({ status: "accepted" })
+    await assertFails(change(as("bob"), { giverSent: true }))
+    await assertFails(change(as("alice"), { requesterReceived: true }))
+    await assertFails(change(as("alice"), { giverSent: true, requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(change(as("alice"), { giverSent: true }))
+    await assertFails(change(as("alice"), { giverSent: false }))
+  })
+
+  it("can't be confirmed before it is accepted", async () => {
+    await seedDonation()
+    await assertFails(change(as("alice"), { giverSent: true }))
+  })
+
+  it("is completed only by the second confirmation", async () => {
+    await seedDonation({ status: "accepted" })
+    await assertFails(change(as("alice"), { giverSent: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(change(as("alice"), { giverSent: true }))
+    await assertFails(change(as("bob"), { requesterReceived: true }))
+    await assertSucceeds(change(as("bob"), { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+  })
+
+  it("can still be completed by both confirmations while disputed", async () => {
+    await seedDonation({ status: "disputed", giverSent: true })
+    await assertFails(change(as("bob"), { status: "cancelled", closedAt: serverTimestamp() }))
+    await assertSucceeds(change(as("bob"), { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+  })
+})
+
 it("denies every other collection", async () => {
   await assertFails(getDoc(doc(as("alice"), "transactions/t1")))
   await assertFails(setDoc(doc(as("alice"), "transactions/t1"), { status: "open" }))

@@ -114,6 +114,6 @@ test("shows new posts to other users on the home page", async ({ page, browser }
   await login(other, await createUser("Bob", "Jones"))
   const post = card(other, "Blankets")
   await expect(post.getByRole("link", { name: "Alice Smith" })).toBeVisible()
-  await expect(post.getByRole("button", { name: "Send items" })).toBeVisible()
+  await expect(post.getByRole("button", { name: "Gift" })).toBeVisible()
   await other.close()
 })

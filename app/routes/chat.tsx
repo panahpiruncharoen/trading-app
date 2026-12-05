@@ -1,9 +1,9 @@
 import type { Route } from "./+types/chat";
-import { NavLink, useFetcher } from "react-router";
+import { NavLink, useFetcher, useSearchParams } from "react-router";
 import { redirect } from "react-router";
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserContext } from "~/lib/context"
-import { getChatId, groupBySender, type Message } from "~/lib/chat"
+import { getChatId, groupBySender, sendMessage, type Message } from "~/lib/chat"
 import { auth, db } from "~/lib/firebase"
 import {
   collection,
@@ -11,11 +11,10 @@ import {
   getDoc,
   onSnapshot,
   query,
-  serverTimestamp,
   where,
-  writeBatch,
 } from "firebase/firestore";
 import { LogoutButton } from "~/components/logout-button"
+import { DonationDialog, DonationList } from "~/components/donations"
 import { Bubble, BubbleContent, BubbleGroup } from "~/components/ui/bubble"
 import { Button } from "~/components/ui/button"
 import { Input } from "~/components/ui/input"
@@ -63,17 +62,7 @@ export async function clientAction({
     return { error: null }
   }
   try {
-    // the rules only accept a message together with its rate limit update
-    const batch = writeBatch(db)
-    batch.set(doc(collection(db, "chats")), {
-      chatId: getChatId(user.uid, params.uid),
-      content,
-      from: user.uid,
-      to: params.uid,
-      timestamp: serverTimestamp(),
-    })
-    batch.set(doc(db, "rateLimits", user.uid), { lastMessageAt: serverTimestamp() })
-    await batch.commit()
+    await sendMessage(db, user.uid, params.uid, content)
   } catch (error) {
     console.error(error)
     return { error: "Message not sent. You may be sending messages too quickly, or this user isn't accepting messages from you" }
@@ -181,7 +170,15 @@ function Conversations({uid, messages, partnerUid}: {uid: string, messages: Mess
   )
 }
 
-function Conversation({uid, partnerUid, partnerName, messages}: {uid: string, partnerUid: string, partnerName: string, messages: Message[]}) {
+type ConversationProps = {
+  uid: string,
+  partnerUid: string,
+  partnerName: string,
+  messages: Message[],
+  onOpenDonation: (id: string) => void,
+}
+
+function Conversation({uid, partnerUid, partnerName, messages, onOpenDonation}: ConversationProps) {
   const fetcher = useFetcher<typeof clientAction>()
   const formRef = useRef<HTMLFormElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -205,6 +202,7 @@ function Conversation({uid, partnerUid, partnerName, messages}: {uid: string, pa
         <CardTitle>
           <NavLink to={`/profile/${partnerUid}`} className="hover:underline">{partnerName}</NavLink>
         </CardTitle>
+        <DonationList uid={uid} partnerUid={partnerUid} onOpen={onOpenDonation} />
       </CardHeader>
       <CardContent className="flex flex-col gap-4 h-[60vh] overflow-y-auto">
         {conversation.length === 0 && (
@@ -243,6 +241,12 @@ export default function Chat({ loaderData }: Route.ComponentProps) {
   const { user } = useContext(UserContext)
   const messages = useMessages(user?.uid)
   const { partnerUid, partnerName } = loaderData
+  // set when a gift was just offered, or a donation was picked from the list
+  const [searchParams, setSearchParams] = useSearchParams()
+  const donationId = searchParams.get("donation")
+  function openDonation(id: string | null) {
+    setSearchParams(id ? { donation: id } : {}, { replace: true })
+  }
   return <>
     <div id="top-bar" className="flex gap-5 me-5 mt-3 justify-end">
       <NavLink to="/">home</NavLink>
@@ -257,7 +261,7 @@ export default function Chat({ loaderData }: Route.ComponentProps) {
       <div className="w-full flex justify-center gap-4 mt-10">
         <Conversations uid={user.uid} messages={messages} partnerUid={partnerUid} />
         {partnerUid && partnerName ? (
-          <Conversation uid={user.uid} partnerUid={partnerUid} partnerName={partnerName} messages={messages} />
+          <Conversation uid={user.uid} partnerUid={partnerUid} partnerName={partnerName} messages={messages} onOpenDonation={openDonation} />
         ) : (
           <Card className="w-1/2">
             <CardContent>
@@ -267,5 +271,6 @@ export default function Chat({ loaderData }: Route.ComponentProps) {
         )}
       </div>
     )}
+    <DonationDialog donationId={donationId} onOpenChange={(open) => !open && openDonation(null)} />
   </>
 }
