@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest"
+import {
+  getAllowedActions,
+  getDonationId,
+  getLatest,
+  getTransition,
+  isVisible,
+  partnerOf,
+  VISIBLE_AFTER_CLOSING_MS,
+  type Donation,
+} from "~/lib/donations"
+
+function donation(overrides: Partial<Donation> = {}): Donation {
+  return {
+    id: "p1_giver_0",
+    postId: "p1",
+    postTitle: "Rice",
+    giverUid: "giver",
+    requesterUid: "requester",
+    chatId: "giverrequester",
+    attempt: 0,
+    status: "requested",
+    giverSent: false,
+    requesterReceived: false,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+    closedAt: null,
+    ...overrides,
+  }
+}
+
+describe("getTransition", () => {
+  it("lets only the requester accept or reject an offer", () => {
+    expect(getTransition(donation(), "requester", "accept")?.status).toBe("accepted")
+    expect(getTransition(donation(), "requester", "reject")?.status).toBe("rejected")
+    expect(getTransition(donation(), "giver", "accept")).toBeNull()
+    expect(getTransition(donation(), "stranger", "reject")).toBeNull()
+    expect(getTransition(donation({ status: "accepted" }), "requester", "accept")).toBeNull()
+  })
+
+  it("lets either side cancel an open donation, but nobody else", () => {
+    for (const status of ["requested", "accepted"] as const) {
+      expect(getTransition(donation({ status }), "giver", "cancel")?.status).toBe("cancelled")
+      expect(getTransition(donation({ status }), "requester", "cancel")?.status).toBe("cancelled")
+    }
+    expect(getTransition(donation(), "stranger", "cancel")).toBeNull()
+  })
+
+  it.each(["rejected", "cancelled", "completed", "disputed"] as const)("can't cancel a %s donation", (status) => {
+    expect(getTransition(donation({ status }), "giver", "cancel")).toBeNull()
+  })
+
+  it("disputes instead of cancelling once someone has confirmed delivery", () => {
+    expect(getTransition(donation({ status: "accepted", giverSent: true }), "requester", "cancel")?.status).toBe("disputed")
+    expect(getTransition(donation({ status: "accepted", requesterReceived: true }), "giver", "cancel")?.status).toBe("disputed")
+  })
+
+  it("lets each side confirm only their own half, once", () => {
+    const accepted = donation({ status: "accepted" })
+    expect(getTransition(accepted, "giver", "confirm")).toMatchObject({ status: "accepted", giverSent: true })
+    expect(getTransition(accepted, "requester", "confirm")).toMatchObject({ status: "accepted", requesterReceived: true })
+    expect(getTransition(donation({ status: "accepted", giverSent: true }), "giver", "confirm")).toBeNull()
+    expect(getTransition(accepted, "stranger", "confirm")).toBeNull()
+  })
+
+  it("completes with the second confirmation, whichever comes last", () => {
+    expect(getTransition(donation({ status: "accepted", giverSent: true }), "requester", "confirm")?.status).toBe("completed")
+    expect(getTransition(donation({ status: "accepted", requesterReceived: true }), "giver", "confirm")?.status).toBe("completed")
+    expect(getTransition(donation({ status: "disputed", giverSent: true }), "requester", "confirm")?.status).toBe("completed")
+  })
+
+  it("can't confirm before the offer is accepted or after it is closed", () => {
+    for (const status of ["requested", "rejected", "cancelled", "completed"] as const) {
+      expect(getTransition(donation({ status }), "giver", "confirm")).toBeNull()
+    }
+  })
+})
+
+describe("getAllowedActions", () => {
+  it("offers the requester accept and reject, and the giver only cancel, on a new offer", () => {
+    expect(getAllowedActions(donation(), "requester")).toEqual(["accept", "reject", "cancel"])
+    expect(getAllowedActions(donation(), "giver")).toEqual(["cancel"])
+  })
+})
+
+describe("isVisible", () => {
+  const now = Date.UTC(2026, 0, 10)
+
+  it("always shows open donations", () => {
+    expect(isVisible(donation({ status: "accepted", updatedAt: new Date(0) }), now)).toBe(true)
+    expect(isVisible(donation({ status: "disputed" }), now)).toBe(true)
+  })
+
+  it("shows a closed donation for 3 days after it closed", () => {
+    const closed = (ago: number) => donation({ status: "completed", closedAt: new Date(now - ago) })
+    expect(isVisible(closed(VISIBLE_AFTER_CLOSING_MS - 1), now)).toBe(true)
+    expect(isVisible(closed(VISIBLE_AFTER_CLOSING_MS), now)).toBe(false)
+  })
+})
+
+describe("getLatest", () => {
+  it("picks the highest attempt", () => {
+    expect(getLatest([])).toBeUndefined()
+    expect(getLatest([donation({ attempt: 0 }), donation({ attempt: 2 }), donation({ attempt: 1 })])?.attempt).toBe(2)
+  })
+})
+
+it("builds the id the rules expect, and finds the other user", () => {
+  expect(getDonationId("p1", "giver", 3)).toBe("p1_giver_3")
+  expect(partnerOf(donation(), "giver")).toBe("requester")
+  expect(partnerOf(donation(), "requester")).toBe("giver")
+})

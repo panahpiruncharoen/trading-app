@@ -1,0 +1,256 @@
+import {
+  collection,
+  doc,
+  getDocs,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  where,
+  type DocumentSnapshot,
+  type Firestore,
+} from "firebase/firestore"
+import { getChatId, sendMessage } from "~/lib/chat"
+
+// keep in sync with the donations rules in firestore.rules
+export type DonationStatus = "requested" | "accepted" | "rejected" | "cancelled" | "disputed" | "completed"
+export type DonationAction = "accept" | "reject" | "cancel" | "confirm"
+
+export type Donation = {
+  id: string
+  postId: string
+  postTitle: string
+  giverUid: string
+  requesterUid: string
+  chatId: string
+  attempt: number
+  status: DonationStatus
+  giverSent: boolean
+  requesterReceived: boolean
+  createdAt: Date | null
+  updatedAt: Date | null
+  closedAt: Date | null
+}
+
+export const DonationStatusList: Record<DonationStatus, { label: string, description: string }> = {
+  requested: { label: "Requested", description: "Waiting for the requester to accept or reject the offer" },
+  accepted: { label: "Accepted", description: "The giver sends the items, then both sides confirm delivery" },
+  rejected: { label: "Rejected", description: "The requester didn't accept this offer" },
+  cancelled: { label: "Cancelled", description: "This donation was cancelled" },
+  disputed: { label: "Disputed", description: "Only one side confirmed delivery; the items stay reserved until it's resolved" },
+  completed: { label: "Completed", description: "Both sides confirmed delivery" },
+}
+
+const CLOSED: DonationStatus[] = ["rejected", "cancelled", "completed"]
+
+export function isClosed(status: DonationStatus) {
+  return CLOSED.includes(status)
+}
+
+// closed donations stay in the active list for 3 days after the server stamps closedAt,
+// then drop out; the document itself is kept as history
+export const VISIBLE_AFTER_CLOSING_MS = 3 * 24 * 60 * 60 * 1000
+
+export function isVisible(donation: Donation, now = Date.now()) {
+  if (!isClosed(donation.status) || !donation.closedAt) return true
+  return donation.closedAt.getTime() + VISIBLE_AFTER_CLOSING_MS > now
+}
+
+// one id per attempt, so the rules can tell whether the previous attempt is closed
+export function getDonationId(postId: string, giverUid: string, attempt: number) {
+  return `${postId}_${giverUid}_${attempt}`
+}
+
+export function partnerOf(donation: Donation, uid: string) {
+  return donation.giverUid === uid ? donation.requesterUid : donation.giverUid
+}
+
+export function fromSnapshot(snapshot: DocumentSnapshot): Donation {
+  // estimate so a change shows up before the server sets the timestamps
+  const data = snapshot.data({ serverTimestamps: "estimate" })!
+  return {
+    id: snapshot.id,
+    postId: data.postId,
+    postTitle: data.postTitle,
+    giverUid: data.giverUid,
+    requesterUid: data.requesterUid,
+    chatId: data.chatId,
+    attempt: data.attempt,
+    status: data.status,
+    giverSent: data.giverSent,
+    requesterReceived: data.requesterReceived,
+    createdAt: data.createdAt?.toDate() ?? null,
+    updatedAt: data.updatedAt?.toDate() ?? null,
+    closedAt: data.closedAt?.toDate() ?? null,
+  }
+}
+
+type Transition = {
+  status: DonationStatus
+  giverSent?: true
+  requesterReceived?: true
+  // the message sent to the other user, in the existing chat
+  message: string
+}
+
+// what `action` by `uid` does to a donation, or null if they aren't allowed to
+// mirrors the update rules in firestore.rules, which have the final say
+export function getTransition(donation: Donation, uid: string, action: DonationAction): Transition | null {
+  const isGiver = uid === donation.giverUid
+  const isRequester = uid === donation.requesterUid
+  const title = `"${donation.postTitle}"`
+  switch (action) {
+    case "accept":
+    case "reject":
+      if (!isRequester || donation.status !== "requested") return null
+      return action === "accept"
+        ? { status: "accepted", message: `I accepted your offer of ${title}. Let's arrange the delivery here.` }
+        : { status: "rejected", message: `Thank you, but I can't accept your offer of ${title}.` }
+    case "cancel":
+      if (!(isGiver || isRequester) || !["requested", "accepted"].includes(donation.status)) return null
+      return donation.giverSent || donation.requesterReceived
+        ? { status: "disputed", message: `I reported a problem with the donation of ${title}, so it is now disputed.` }
+        : { status: "cancelled", message: `I cancelled the donation of ${title}.` }
+    case "confirm": {
+      if (!["accepted", "disputed"].includes(donation.status)) return null
+      if (isGiver && !donation.giverSent) {
+        const status = donation.requesterReceived ? "completed" : donation.status
+        return { status, giverSent: true, message: status === "completed"
+          ? `I confirmed sending ${title}. The donation is complete!`
+          : `I've sent ${title}. Please confirm once you receive it.` }
+      }
+      if (isRequester && !donation.requesterReceived) {
+        const status = donation.giverSent ? "completed" : donation.status
+        return { status, requesterReceived: true, message: status === "completed"
+          ? `I received ${title}. The donation is complete, thank you!`
+          : `I've received ${title}.` }
+      }
+      return null
+    }
+  }
+}
+
+export function getAllowedActions(donation: Donation, uid: string) {
+  return (["accept", "reject", "confirm", "cancel"] as const)
+    .filter((action) => getTransition(donation, uid, action))
+}
+
+// the newest attempt is the only one that can still be open
+export function getLatest(donations: Donation[]) {
+  return donations.reduce<Donation | undefined>(
+    (latest, donation) => !latest || donation.attempt > latest.attempt ? donation : latest, undefined)
+}
+
+// the message is a courtesy; the donation itself is already saved, so a message
+// rejected by the rate limit or a block is only logged
+async function notify(db: Firestore, from: string, to: string, content: string) {
+  try {
+    await sendMessage(db, from, to, content)
+  } catch (error) {
+    console.error("donation message not sent:", error)
+  }
+}
+
+async function getGifts(db: Firestore, giverUid: string, postId: string) {
+  // giverUid first, so the query can be proven against the read rule
+  const snapshot = await getDocs(query(collection(db, "donations"),
+    where("giverUid", "==", giverUid), where("postId", "==", postId)))
+  return snapshot.docs.map(fromSnapshot)
+}
+
+type RequestPost = { id: string, uid: string, title: string }
+
+// the donation the giver already has for this request, or a new offer when there isn't one
+// `again` starts a new attempt even while a closed one is still shown
+export async function offerDonation(db: Firestore, giverUid: string, post: RequestPost, again = false) {
+  const latest = getLatest(await getGifts(db, giverUid, post.id))
+  if (latest && (!isClosed(latest.status) || (isVisible(latest) && !again))) {
+    return { id: latest.id, created: false }
+  }
+  const attempt = latest ? latest.attempt + 1 : 0
+  const id = getDonationId(post.id, giverUid, attempt)
+  try {
+    await setDoc(doc(db, "donations", id), {
+      postId: post.id,
+      postTitle: post.title,
+      giverUid,
+      requesterUid: post.uid,
+      chatId: getChatId(giverUid, post.uid),
+      attempt,
+      status: "requested",
+      giverSent: false,
+      requesterReceived: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      closedAt: null,
+    })
+  } catch (error) {
+    // a double click or a second tab may have made the same offer first
+    const current = getLatest(await getGifts(db, giverUid, post.id))
+    if (current && !isClosed(current.status)) {
+      return { id: current.id, created: false }
+    }
+    throw error
+  }
+  await notify(db, giverUid, post.uid, `I'd like to give you "${post.title}". Please accept or reject my offer.`)
+  return { id, created: true }
+}
+
+// read and written in one transaction, so the second delivery confirmation always sees the first
+export async function updateDonation(db: Firestore, uid: string, id: string, action: DonationAction, { silent = false } = {}) {
+  const ref = doc(db, "donations", id)
+  const { donation, transition } = await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(ref)
+    if (!snapshot.exists()) throw new Error("This donation no longer exists")
+    const donation = fromSnapshot(snapshot)
+    const transition = getTransition(donation, uid, action)
+    if (!transition) throw new Error("This donation has changed, so that is no longer possible")
+    const { message, ...fields } = transition
+    transaction.update(ref, {
+      ...fields,
+      updatedAt: serverTimestamp(),
+      ...(isClosed(fields.status) ? { closedAt: serverTimestamp() } : {}),
+    })
+    return { donation, transition }
+  })
+  if (!silent) {
+    await notify(db, uid, partnerOf(donation, uid), transition.message)
+  }
+  return transition.status
+}
+
+// every donation the user gives or receives, kept up to date
+export function subscribeDonations(db: Firestore, uid: string, onChange: (donations: Donation[]) => void) {
+  // two separate queries instead of or(), so each one matches the security rules exactly
+  const given = new Map<string, Donation>()
+  const received = new Map<string, Donation>()
+  function listen(field: "giverUid" | "requesterUid", into: Map<string, Donation>) {
+    return onSnapshot(query(collection(db, "donations"), where(field, "==", uid)), (snapshot) => {
+      into.clear()
+      for (const donation of snapshot.docs) into.set(donation.id, fromSnapshot(donation))
+      const donations = [...given.values(), ...received.values()]
+      donations.sort((a, b) => (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0))
+      onChange(donations)
+    }, (error) => console.error(`donations where ${field} == uid:`, error))
+  }
+  const unsubscribeGiven = listen("giverUid", given)
+  const unsubscribeReceived = listen("requesterUid", received)
+  return () => {
+    unsubscribeGiven()
+    unsubscribeReceived()
+  }
+}
+
+// blocking someone cancels the open donations between you, see CLAUDE.md
+// ones that already have a delivery confirmation become disputed instead
+export async function cancelDonationsBetween(db: Firestore, uid: string, otherUid: string) {
+  const snapshots = await Promise.all([
+    getDocs(query(collection(db, "donations"), where("giverUid", "==", uid), where("requesterUid", "==", otherUid))),
+    getDocs(query(collection(db, "donations"), where("requesterUid", "==", uid), where("giverUid", "==", otherUid))),
+  ])
+  const open = snapshots.flatMap((snapshot) => snapshot.docs.map(fromSnapshot))
+    .filter((donation) => getTransition(donation, uid, "cancel"))
+  // no message, as you've just blocked them
+  await Promise.all(open.map((donation) => updateDonation(db, uid, donation.id, "cancel", { silent: true })))
+}

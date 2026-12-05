@@ -59,7 +59,7 @@ export async function clientAction({
   if (files.length > MAX_IMAGES) {
     return `You can attach at most ${MAX_IMAGES} images`
   }
-  if (files.some((file) => !file.type.startsWith("image/") || file.size > MAX_IMAGE_SIZE)) {
+  if (files.some((file) => !file.type.startsWith("image/") || file.size >= MAX_IMAGE_SIZE)) {
     return "Images must be image files under 5 MB"
   }
   // the id is picked once per form, so a request sent twice targets the same post

@@ -1,9 +1,19 @@
 import type { Route } from "./+types/home";
 import { NavLink, useNavigate } from "react-router";
+import { useContext, useState } from "react";
 import { redirect, Form } from "react-router";
 import { auth } from "~/lib/firebase"
+import { UserContext } from "~/lib/context"
 import { LogoutButton } from "~/components/logout-button"
+import { DonationDialog, DonationList } from "~/components/donations"
 import { Button } from "~/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card"
 
 export async function clientLoader() {
   await auth.authStateReady()
@@ -22,8 +32,27 @@ export function meta({}: Route.MetaArgs) {
   ];
 }
 
+function Donations({uid}: {uid: string}) {
+  const [donationId, setDonationId] = useState<string | null>(null)
+  return (
+    <Card className="w-full max-w-xl">
+      <CardHeader>
+        <CardTitle>Donations</CardTitle>
+        <CardDescription>Gifts you're giving or receiving. Closed ones are listed for 3 days.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <DonationList uid={uid} onOpen={setDonationId} empty={
+          <p className="text-sm text-muted-foreground">No active donations. Press Gift on a request post to offer its items.</p>
+        } />
+      </CardContent>
+      <DonationDialog donationId={donationId} onOpenChange={(open) => !open && setDonationId(null)} />
+    </Card>
+  )
+}
+
 export default function Exchanges() {
   const navigate = useNavigate()
+  const { user } = useContext(UserContext)
   return <>
     <div id="top-bar" className="flex gap-5 me-5 mt-3 justify-end">
       <NavLink to="/">home</NavLink>
@@ -37,6 +66,11 @@ export default function Exchanges() {
     <div className="flex justify-end me-5 mt-3">
       <Button type="button" onClick={() => navigate("/post")}>Post</Button>
     </div>
+    {user && (
+      <div className="flex justify-center px-4 mt-6">
+        <Donations uid={user.uid} />
+      </div>
+    )}
   </>
 }
 

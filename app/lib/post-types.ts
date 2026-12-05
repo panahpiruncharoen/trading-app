@@ -2,7 +2,7 @@
 export const PostTypeList = [
   { label: "Exchange", value: "exchange", accept: "Accept trade", hint: "What you have to give, and what you want in return" },
   { label: "Donation", value: "donation", accept: "Accept donation", hint: "The things you want to give away" },
-  { label: "Request", value: "request", accept: "Send items", hint: "The things you need" },
+  { label: "Request", value: "request", accept: "Gift", hint: "The things you need" },
 ] as const
 
 export type PostType = typeof PostTypeList[number]["value"]
