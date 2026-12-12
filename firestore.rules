@@ -101,7 +101,8 @@ service cloud.firestore {
 
     // a gift from giverUid for a request post, see app/lib/donations.ts
     // the id is {postId}_{giverUid}_{attempt}, and a new attempt can only be made once the
-    // previous one is closed, so a giver never has two open donations for the same request
+    // previous one was rejected or cancelled, so a giver never has two open donations for the
+    // same request, and can't offer again after completing one
     match /donations/{donationId} {
       function closed(status) { return status in ['rejected', 'cancelled', 'completed']; }
       function isGiver() { return request.auth.uid == resource.data.giverUid; }
@@ -148,7 +149,7 @@ service cloud.firestore {
         && request.resource.data.closedAt == null
         && !blockedEither(request.auth.uid, request.resource.data.requesterUid)
         && (request.resource.data.attempt == 0
-          || closed(get(/databases/$(database)/documents/donations/$(request.resource.data.postId + '_' + request.auth.uid + '_' + string(request.resource.data.attempt - 1))).data.status));
+          || get(/databases/$(database)/documents/donations/$(request.resource.data.postId + '_' + request.auth.uid + '_' + string(request.resource.data.attempt - 1))).data.status in ['rejected', 'cancelled']);
 
       allow update: if signedIn() && (
         // only the requester answers an offer, and can't accept from someone they're blocked with

@@ -161,10 +161,11 @@ async function getGifts(db: Firestore, giverUid: string, postId: string) {
 
 type RequestPost = { id: string, uid: string, title: string }
 
-// the donation the giver already has for this request, or a new offer when there isn't one
+// the donation the giver already has for this request, or a new offer when there isn't one;
+// once a donation is completed the giver can't offer again, so that one is always returned
 export async function offerDonation(db: Firestore, giverUid: string, post: RequestPost) {
   const latest = getLatest(await getGifts(db, giverUid, post.id))
-  if (latest && (!isClosed(latest.status) || isVisible(latest))) {
+  if (latest && (latest.status === "completed" || !isClosed(latest.status) || isVisible(latest))) {
     return { id: latest.id, created: false }
   }
   const attempt = latest ? latest.attempt + 1 : 0

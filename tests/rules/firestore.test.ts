@@ -346,9 +346,14 @@ describe("donations", () => {
     await assertFails(setDoc(doc(db, "donations/req1_alice_2"), donation("alice", { attempt: 2 })))
   })
 
-  it.each(["rejected", "cancelled", "completed"])("can be offered again once the last one is %s", async (status) => {
+  it.each(["rejected", "cancelled"])("can be offered again once the last one is %s", async (status) => {
     await seedDonation({ status, closedAt: Timestamp.now() })
     await assertSucceeds(setDoc(doc(as("alice"), "donations/req1_alice_1"), donation("alice", { attempt: 1 })))
+  })
+
+  it("can't be offered again once the last one is completed", async () => {
+    await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
+    await assertFails(setDoc(doc(as("alice"), "donations/req1_alice_1"), donation("alice", { attempt: 1 })))
   })
 
   it("can only be read by the giver and the requester", async () => {
