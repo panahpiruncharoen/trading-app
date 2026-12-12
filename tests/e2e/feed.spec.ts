@@ -31,7 +31,7 @@ test.describe("home feed", () => {
     for (const [title, type, action] of [
       ["Old bike", "Exchange", "Accept trade"],
       ["Rice", "Donation", "Accept donation"],
-      ["Blankets", "Request", "Send items"],
+      ["Blankets", "Request", "Gift"],
     ]) {
       await expect(card(page, title).getByText(type, { exact: true })).toBeVisible()
       await expect(card(page, title).getByRole("button", { name: action })).toBeVisible()

@@ -28,6 +28,8 @@ import {
 import { Input } from "~/components/ui/input"
 import { Label } from "~/components/ui/label"
 import { getPostType } from "~/lib/post-types"
+import { cancelDonationsBetween } from "~/lib/donations"
+import { GiftButton } from "~/components/donations"
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   await auth.authStateReady()
@@ -106,6 +108,8 @@ export async function clientAction({
     try {
       if (intent === "block") {
         await setDoc(blocked, { createdAt: serverTimestamp() })
+        // open donations between you follow the cancellation process, see CLAUDE.md
+        await cancelDonationsBetween(db, user.uid, params.uid)
       } else {
         await deleteDoc(blocked)
       }
@@ -156,6 +160,7 @@ function ProfileRow({label, value}: {label: string, value: string}) {
 
 type ProfilePostProps = {
   id: string,
+  uid: string,
   type: unknown,
   title: string,
   timestamp: string,
@@ -168,7 +173,7 @@ type ProfilePostProps = {
   onCancel: () => void,
 }
 
-function ProfilePost({id, type, title, timestamp, content, images, canEdit, isEditing, error, onEdit, onCancel}: ProfilePostProps) {
+function ProfilePost({id, uid, type, title, timestamp, content, images, canEdit, isEditing, error, onEdit, onCancel}: ProfilePostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   if (isEditing) {
@@ -238,6 +243,11 @@ function ProfilePost({id, type, title, timestamp, content, images, canEdit, isEd
           </div>
         )}
       </CardContent>
+      {type === "request" && !canEdit && (
+        <CardFooter className="flex-col gap-2">
+          <GiftButton post={{id, uid, title}} className="w-full" />
+        </CardFooter>
+      )}
     </Card>
   )
 }
@@ -373,6 +383,7 @@ export default function Profile({ loaderData, actionData }: Route.ComponentProps
             <ProfilePost
               key={post.id}
               {...post}
+              uid={loaderData.uid}
               canEdit={isOwnProfile}
               isEditing={post.id === editingPostId}
               error={post.id === editingPostId ? actionData : null}

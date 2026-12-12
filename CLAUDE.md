@@ -109,6 +109,28 @@ Fields:
 - from: string (uid of the sender)
 - to: string (uid of the receiver)
 
+## Collections: donations
+
+Path: /donations/{postId}_{giverUid}_{attempt}
+
+A gift offered for a request post (see app/lib/donations.ts). A new attempt can only be created once the previous one is rejected or cancelled, so a giver never has two open donations for the same request, and can never offer again after a completed one. Documents are never deleted; they are the transaction history.
+
+Status flow: requested → accepted | rejected | cancelled; accepted → cancelled (or disputed once either side has confirmed) → completed when both confirmations are true. Closed donations (rejected, cancelled, completed) leave the active list 3 days after closedAt.
+
+Fields:
+- postId: string
+- postTitle: string (copy of the request post's title)
+- giverUid: string
+- requesterUid: string (the request post's author)
+- chatId: string (same chatId as their messages in /chats)
+- attempt: number
+- status: string ("requested", "accepted", "rejected", "cancelled", "disputed", "completed")
+- giverSent: boolean (only the giver can set it)
+- requesterReceived: boolean (only the requester can set it)
+- createdAt: timestamp
+- updatedAt: timestamp
+- closedAt: timestamp | null
+
 # Image storage path pattern
 images/{uid}/posts/{postId}/{index}
 Notes: maximum images per post is 5. Files are named by their index (0-4), which is how storage.rules enforces the limit.

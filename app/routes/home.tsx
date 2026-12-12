@@ -20,6 +20,7 @@ import {
   CardTitle,
 } from "~/components/ui/card"
 import { getPostType } from "~/lib/post-types"
+import { GiftButton } from "~/components/donations"
 
 
 export function meta({}: Route.MetaArgs) {
@@ -64,6 +65,7 @@ export async function clientLoader() {
 }
 
 type PostProps = {
+  id: string
   uid: string
   username: string
   type?: string
@@ -73,7 +75,7 @@ type PostProps = {
   images: string[]
 }
 
-function Post({uid, username, type, title, timestamp, content, images}: PostProps) {
+function Post({id, uid, username, type, title, timestamp, content, images}: PostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   return(
@@ -105,9 +107,13 @@ function Post({uid, username, type, title, timestamp, content, images}: PostProp
         )}
       </CardContent>
       <CardFooter className="flex-col gap-2">
-        <Button type="submit" className="w-full">
-          {postType?.accept ?? "Accept"}
-        </Button>
+        {type === "request" ? (
+          <GiftButton post={{id, uid, title}} className="w-full" />
+        ) : (
+          <Button type="submit" className="w-full">
+            {postType?.accept ?? "Accept"}
+          </Button>
+        )}
         <Button variant="outline" className="w-full">
           Decline
         </Button>
@@ -150,7 +156,7 @@ export default function Home({loaderData}: Route.ComponentProps) {
       </div>
       <div className="w-full flex flex-col gap-4 items-center justify-center">
         {loaderData.map((post)=>{
-          return <Post key={post.id} uid={post.uid} username={post.username} type={post.type} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
+          return <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
         })}
       </div>
     </>

@@ -92,6 +92,89 @@ service cloud.firestore {
         && request.resource.data.timestamp == request.time;
     }
 
+    // keep in sync with getChatId in app/lib/chat.ts
+    function chatIdOf(a, b) { return a < b ? a + b : b + a; }
+    function blockedEither(a, b) {
+      return exists(/databases/$(database)/documents/users/$(a)/blocked/$(b))
+        || exists(/databases/$(database)/documents/users/$(b)/blocked/$(a));
+    }
+
+    // a gift from giverUid for a request post, see app/lib/donations.ts
+    // the id is {postId}_{giverUid}_{attempt}, and a new attempt can only be made once the
+    // previous one was rejected or cancelled, so a giver never has two open donations for the
+    // same request, and can't offer again after completing one
+    match /donations/{donationId} {
+      function closed(status) { return status in ['rejected', 'cancelled', 'completed']; }
+      function isGiver() { return request.auth.uid == resource.data.giverUid; }
+      function isRequester() { return request.auth.uid == resource.data.requesterUid; }
+      function changes(keys) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys)
+          && request.resource.data.updatedAt == request.time;
+      }
+      // closing a donation stamps closedAt, which is what hides it 3 days later
+      function closesWith(status) {
+        return request.resource.data.status == status
+          && request.resource.data.closedAt == request.time;
+      }
+      // the donation is completed by whichever confirmation comes second
+      function afterConfirming() {
+        return request.resource.data.giverSent && request.resource.data.requesterReceived
+          ? closesWith('completed')
+          : request.resource.data.status == resource.data.status
+            && request.resource.data.closedAt == null;
+      }
+
+      allow read: if signedIn()
+        // two separate equalities so both the giverUid and requesterUid queries can be proven
+        && (resource.data.giverUid == request.auth.uid || resource.data.requesterUid == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['postId','postTitle','giverUid','requesterUid','chatId','attempt',
+             'status','giverSent','requesterReceived','createdAt','updatedAt','closedAt'])
+        && request.resource.data.giverUid == request.auth.uid
+        && request.resource.data.requesterUid != request.auth.uid
+        && request.resource.data.postId is string
+        && request.resource.data.attempt is int && request.resource.data.attempt >= 0
+        && donationId == request.resource.data.postId + '_' + request.auth.uid + '_' + string(request.resource.data.attempt)
+        && exists(/databases/$(database)/documents/posts/$(request.resource.data.postId))
+        && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.type == 'request'
+        && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.uid == request.resource.data.requesterUid
+        && get(/databases/$(database)/documents/posts/$(request.resource.data.postId)).data.title == request.resource.data.postTitle
+        && request.resource.data.chatId == chatIdOf(request.auth.uid, request.resource.data.requesterUid)
+        && request.resource.data.status == 'requested'
+        && request.resource.data.giverSent == false
+        && request.resource.data.requesterReceived == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.closedAt == null
+        && !blockedEither(request.auth.uid, request.resource.data.requesterUid)
+        && (request.resource.data.attempt == 0
+          || get(/databases/$(database)/documents/donations/$(request.resource.data.postId + '_' + request.auth.uid + '_' + string(request.resource.data.attempt - 1))).data.status in ['rejected', 'cancelled']);
+
+      allow update: if signedIn() && (
+        // only the requester answers an offer, and can't accept from someone they're blocked with
+        (isRequester() && resource.data.status == 'requested'
+          && changes(['status','updatedAt','closedAt'])
+          && (closesWith('rejected')
+            || (request.resource.data.status == 'accepted' && request.resource.data.closedAt == null
+              && !blockedEither(resource.data.giverUid, resource.data.requesterUid))))
+        // either side can cancel an open donation; once someone has confirmed delivery
+        // it becomes disputed instead, keeping the items reserved until it is resolved
+        || ((isGiver() || isRequester()) && resource.data.status in ['requested', 'accepted']
+          && changes(['status','updatedAt','closedAt'])
+          && (resource.data.giverSent || resource.data.requesterReceived
+            ? request.resource.data.status == 'disputed' && request.resource.data.closedAt == null
+            : closesWith('cancelled')))
+        // each side confirms only their own half of the delivery
+        || (isGiver() && resource.data.status in ['accepted', 'disputed'] && !resource.data.giverSent
+          && changes(['giverSent','status','updatedAt','closedAt'])
+          && request.resource.data.giverSent == true && afterConfirming())
+        || (isRequester() && resource.data.status in ['accepted', 'disputed'] && !resource.data.requesterReceived
+          && changes(['requesterReceived','status','updatedAt','closedAt'])
+          && request.resource.data.requesterReceived == true && afterConfirming())
+      );
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

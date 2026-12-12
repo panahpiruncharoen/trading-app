@@ -1,0 +1,113 @@
+import { expect, test, type Browser, type Page } from "@playwright/test"
+import { blockUser, card, createPost, createUser, login, resetEmulators, type TestUser } from "./support"
+
+let alice: TestUser
+let bob: TestUser
+
+test.beforeEach(async () => {
+  await resetEmulators()
+  alice = await createUser("Alice", "Smith")
+  bob = await createUser("Bob", "Jones")
+  await createPost(bob, "req1", { type: "request", title: "Blankets", content: "for winter" })
+})
+
+// a second, separate browser session for the other user
+async function signedIn(browser: Browser, user: TestUser) {
+  const page = await (await browser.newContext()).newPage()
+  await login(page, user)
+  return page
+}
+
+const dialog = (page: Page) => page.getByRole("dialog")
+
+// alice gifts bob's request from the home page, which takes her to their chat
+async function gift(page: Page) {
+  await card(page, "Blankets").getByRole("button", { name: "Gift" }).click()
+  await expect(page).toHaveURL(new RegExp(`/chat/${bob.uid}\\?donation=req1_${alice.uid}_0$`))
+  await expect(dialog(page)).toContainText("You have an unfinished donation")
+  await expect(dialog(page)).toContainText("Bob Jones")
+  await expect(dialog(page)).toContainText("Requested")
+}
+
+// bob opens the offer from his donations list
+async function openOffer(page: Page) {
+  await page.goto("/exchanges")
+  await page.getByRole("button", { name: /Blankets/ }).click()
+  await expect(dialog(page)).toContainText("A donation offer for you")
+  await expect(dialog(page)).toContainText("Alice Smith")
+}
+
+test("a gift goes from offer to completed, with both sides confirming", async ({ page, browser }) => {
+  await login(page, alice)
+  await gift(page)
+  // the offer is announced in their existing chat
+  await expect(page.locator("[data-slot=bubble]")).toContainText(["I'd like to give you \"Blankets\""])
+
+  const bobPage = await signedIn(browser, bob)
+  await openOffer(bobPage)
+  await bobPage.getByRole("button", { name: "Accept" }).click()
+  await expect(dialog(bobPage)).toContainText("Accepted")
+  // alice's open dialog follows along without reloading
+  await expect(dialog(page)).toContainText("Accepted")
+
+  await dialog(page).getByRole("button", { name: "I sent the items" }).click()
+  await expect(dialog(page)).toContainText("You sent the items: confirmed")
+  await expect(dialog(page)).toContainText("Accepted")
+  await expect(dialog(bobPage)).toContainText("Giver sent the items: confirmed")
+
+  await dialog(bobPage).getByRole("button", { name: "I received the items" }).click()
+  await expect(dialog(bobPage)).toContainText("Completed")
+  await expect(dialog(page)).toContainText("Completed")
+  await expect(dialog(page)).toContainText("Requester received them: confirmed")
+})
+
+test("gifting again shows the unfinished donation instead of a new one", async ({ page }) => {
+  await login(page, alice)
+  await gift(page)
+  await page.goto("/")
+  await card(page, "Blankets").getByRole("button", { name: "Gift" }).click()
+  await expect(dialog(page)).toContainText("You have an unfinished donation")
+  await expect(page).toHaveURL("/")
+  await dialog(page).getByRole("button", { name: "Open chat" }).click()
+  await expect(page).toHaveURL(`/chat/${bob.uid}`)
+})
+
+test("a rejected offer is shown as rejected and can't be gifted again from the dialog", async ({ page, browser }) => {
+  await login(page, alice)
+  await gift(page)
+
+  const bobPage = await signedIn(browser, bob)
+  await openOffer(bobPage)
+  await bobPage.getByRole("button", { name: "Reject" }).click()
+  await expect(dialog(bobPage)).toContainText("Rejected")
+  await expect(dialog(page)).toContainText("Donation rejected")
+
+  await expect(dialog(page).getByRole("button", { name: "Gift again" })).toHaveCount(0)
+})
+
+test("either side can cancel, after confirming they mean it", async ({ page }) => {
+  await login(page, alice)
+  await gift(page)
+  await dialog(page).getByRole("button", { name: "Cancel donation" }).click()
+  await dialog(page).getByRole("button", { name: "Yes, cancel donation" }).click()
+  await expect(dialog(page)).toContainText("Cancelled")
+  await expect(dialog(page).getByRole("button", { name: "Cancel donation" })).toBeHidden()
+})
+
+test("blocking the requester cancels the open donation", async ({ page }) => {
+  await login(page, alice)
+  await gift(page)
+  await page.goto(`/profile/${bob.uid}`)
+  await page.getByRole("button", { name: "Block" }).click()
+  await expect(page.getByRole("button", { name: "Unblock" })).toBeVisible()
+  await page.goto("/exchanges")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toContainText("Cancelled")
+})
+
+test("can't gift someone who blocked you", async ({ page }) => {
+  await blockUser(bob, alice)
+  await login(page, alice)
+  await card(page, "Blankets").getByRole("button", { name: "Gift" }).click()
+  await expect(page.getByText(/Could not send your offer/)).toBeVisible()
+  await expect(page).toHaveURL("/")
+})
