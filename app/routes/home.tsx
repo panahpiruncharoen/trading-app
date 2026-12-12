@@ -65,6 +65,7 @@ export async function clientLoader() {
 }
 
 type PostProps = {
+  id: string
   uid: string
   username: string
   type?: string
@@ -74,7 +75,7 @@ type PostProps = {
   images: string[]
 }
 
-function Post({uid, username, type, title, timestamp, content, images}: PostProps) {
+function Post({id, uid, username, type, title, timestamp, content, images}: PostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   return(
@@ -155,7 +156,7 @@ export default function Home({loaderData}: Route.ComponentProps) {
       </div>
       <div className="w-full flex flex-col gap-4 items-center justify-center">
         {loaderData.map((post)=>{
-          return <Post key={post.id} uid={post.uid} username={post.username} type={post.type} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
+          return <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
         })}
       </div>
     </>
