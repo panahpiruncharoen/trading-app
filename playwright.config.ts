@@ -9,6 +9,7 @@ export default defineConfig({
   // every test resets the same emulators, so they run one at a time
   fullyParallel: false,
   workers: 1,
+  retries: process.env.CI ? 2 : 0,
   timeout: 30_000,
   expect: { timeout: 10_000 },
   reporter: [["list"], ["html", { open: "never" }]],
