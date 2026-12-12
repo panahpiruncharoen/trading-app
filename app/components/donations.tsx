@@ -73,7 +73,7 @@ export function useDonations(uid: string | undefined) {
 }
 
 const statusStyles: Record<DonationStatus, string> = {
-  requested: "border-border text-foreground",
+  requested: "bg-background text-foreground",
   accepted: "bg-primary text-primary-foreground",
   rejected: "bg-destructive/10 text-destructive",
   cancelled: "bg-muted text-muted-foreground line-through",
@@ -82,7 +82,8 @@ const statusStyles: Record<DonationStatus, string> = {
 }
 
 export function DonationStatusBadge({ status }: { status: DonationStatus }) {
-  return <Badge className={statusStyles[status]}>{DonationStatusList[status].label}</Badge>
+  // outline has no background of its own, so each status sets its own colors
+  return <Badge variant="outline" className={statusStyles[status]}>{DonationStatusList[status].label}</Badge>
 }
 
 function Confirmation({ label, done }: { label: string, done: boolean }) {
