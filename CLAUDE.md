@@ -38,11 +38,19 @@ This app is made for people in need. The main function of this website is
     3. The system keeps the items reserved until the dispute is resolved.
     4. If the transaction is verified as complete, the system finalizes it.
     5. If the transaction is verified as unsuccessful, the system cancels it and restores the reserved quantities.
+
 # Development Environment
 Conda environment named "websites"
 
 # UI library
 shadcn: https://ui.shadcn.com
+
+# Test
+1. Typecheck
+2. Unit Test
+3. Rule Test
+4. E2E Test
+Note: E2E test takes a very long time to finish so ask me before you run a full test. Running a small subset is fine.
 
 # Firestore Database Schema
 

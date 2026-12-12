@@ -49,14 +49,31 @@ export async function clientLoader() {
     // posts made before images existed have none
     const images = await getImageUrls(data.images)
     // users can only be read when signed in, see firestore.rules
-    if (!auth.currentUser) {
-      return {...data, images, username: "Member"}
+    const username = auth.currentUser ? await getUsername(data.uid) : "Member"
+    return {
+      id: post.id,
+      uid: data.uid as string,
+      type: data.type as string | undefined,
+      title: data.title as string,
+      content: data.content as string,
+      timestamp: data.timestamp as Timestamp,
+      images,
+      username,
     }
-    return {...data, images, username: await getUsername(data.uid)}
   }))
 }
 
-function Post({uid, username, type, title, timestamp, content, images}) {
+type PostProps = {
+  uid: string
+  username: string
+  type?: string
+  title: string
+  timestamp: string
+  content: string
+  images: string[]
+}
+
+function Post({uid, username, type, title, timestamp, content, images}: PostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   return(
@@ -98,7 +115,7 @@ function Post({uid, username, type, title, timestamp, content, images}) {
     </Card>
   )
 }
-export default function Home({loaderData}) {
+export default function Home({loaderData}: Route.ComponentProps) {
   const {user, loading} = useContext(UserContext)
   const navigate = useNavigate()
   if( loading) {return null}
@@ -133,7 +150,7 @@ export default function Home({loaderData}) {
       </div>
       <div className="w-full flex flex-col gap-4 items-center justify-center">
         {loaderData.map((post)=>{
-          return <Post uid={post.uid} username={post.username} type={post.type} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
+          return <Post key={post.id} uid={post.uid} username={post.username} type={post.type} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
         })}
       </div>
     </>

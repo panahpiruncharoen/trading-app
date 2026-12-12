@@ -39,12 +39,13 @@ afterAll(async () => {
   await env.cleanup()
 })
 
+// the test contexts hand back the compat Firestore type, but it is the same instance the modular API takes
 function as(uid: string) {
-  return env.authenticatedContext(uid, { email: `${uid}@example.com` }).firestore()
+  return env.authenticatedContext(uid, { email: `${uid}@example.com` }).firestore() as unknown as Firestore
 }
 
 function signedOut() {
-  return env.unauthenticatedContext().firestore()
+  return env.unauthenticatedContext().firestore() as unknown as Firestore
 }
 
 // writes data the way an admin would, so a test can start from any state
