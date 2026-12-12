@@ -99,13 +99,13 @@ describe("profile clientLoader", () => {
   it("lists posts newest first, with their image urls and defaults for old posts", async () => {
     vi.mocked(getDocs).mockResolvedValue({ docs: [
       { id: "old", data: () => ({ type: "donation", title: "Old", content: "old", timestamp: timestamp(1000) }) },
-      { id: "new", data: () => ({ type: "request", title: "New", content: "new", images: ["a/0"], timestamp: timestamp(2000) }) },
+      { id: "new", data: () => ({ type: "request", status: "completed", title: "New", content: "new", images: ["a/0"], timestamp: timestamp(2000) }) },
       { id: "pending", data: () => ({}) },
     ] } as never)
     const { posts } = await load() as { posts: { id: string }[] }
     expect(posts.map((post) => post.id)).toEqual(["new", "old", "pending"])
-    expect(posts[0]).toMatchObject({ images: ["url:a/0"] })
-    expect(posts[2]).toEqual({ id: "pending", type: undefined, title: "", content: "", images: [], timestamp: "" })
+    expect(posts[0]).toMatchObject({ images: ["url:a/0"], status: "completed" })
+    expect(posts[2]).toEqual({ id: "pending", type: undefined, status: "open", title: "", content: "", images: [], timestamp: "" })
   })
 })
 
