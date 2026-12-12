@@ -72,7 +72,7 @@ test("gifting again shows the unfinished donation instead of a new one", async (
   await expect(page).toHaveURL(`/chat/${bob.uid}`)
 })
 
-test("a rejected offer is shown as rejected and can be offered again", async ({ page, browser }) => {
+test("a rejected offer is shown as rejected and can't be gifted again from the dialog", async ({ page, browser }) => {
   await login(page, alice)
   await gift(page)
 
@@ -82,9 +82,7 @@ test("a rejected offer is shown as rejected and can be offered again", async ({ 
   await expect(dialog(bobPage)).toContainText("Rejected")
   await expect(dialog(page)).toContainText("Donation rejected")
 
-  await dialog(page).getByRole("button", { name: "Gift again" }).click()
-  await expect(page).toHaveURL(new RegExp(`\\?donation=req1_${alice.uid}_1$`))
-  await expect(dialog(page)).toContainText("Requested")
+  await expect(dialog(page).getByRole("button", { name: "Gift again" })).toHaveCount(0)
 })
 
 test("either side can cancel, after confirming they mean it", async ({ page }) => {

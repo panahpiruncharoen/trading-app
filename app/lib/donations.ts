@@ -162,10 +162,9 @@ async function getGifts(db: Firestore, giverUid: string, postId: string) {
 type RequestPost = { id: string, uid: string, title: string }
 
 // the donation the giver already has for this request, or a new offer when there isn't one
-// `again` starts a new attempt even while a closed one is still shown
-export async function offerDonation(db: Firestore, giverUid: string, post: RequestPost, again = false) {
+export async function offerDonation(db: Firestore, giverUid: string, post: RequestPost) {
   const latest = getLatest(await getGifts(db, giverUid, post.id))
-  if (latest && (!isClosed(latest.status) || (isVisible(latest) && !again))) {
+  if (latest && (!isClosed(latest.status) || isVisible(latest))) {
     return { id: latest.id, created: false }
   }
   const attempt = latest ? latest.attempt + 1 : 0

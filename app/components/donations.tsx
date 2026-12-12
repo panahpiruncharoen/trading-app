@@ -114,7 +114,7 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
   const uid = user?.uid ?? ""
   const partnerUid = donation ? partnerOf(donation, uid) : undefined
   const partnerName = useUsername(partnerUid)
-  const [pending, setPending] = useState<DonationAction | "again" | null>(null)
+  const [pending, setPending] = useState<DonationAction | null>(null)
   const [confirmingCancel, setConfirmingCancel] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -144,22 +144,6 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
     } finally {
       setPending(null)
       setConfirmingCancel(false)
-    }
-  }
-
-  async function giveAgain() {
-    if (!donation || pending) return
-    setPending("again")
-    setError(null)
-    try {
-      const post = { id: donation.postId, uid: donation.requesterUid, title: donation.postTitle }
-      const { id } = await offerDonation(db, uid, post, true)
-      navigate(`/chat/${donation.requesterUid}?donation=${id}`)
-    } catch (error) {
-      console.error(error)
-      setError("Could not make a new offer. The request may have been removed, or one of you has blocked the other")
-    } finally {
-      setPending(null)
     }
   }
 
@@ -238,11 +222,6 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
               {pending === action ? "Working..." : actionLabels[action][role]}
             </Button>
           ))}
-          {donation && isGiver && isClosed(donation.status) && (
-            <Button disabled={pending !== null} onClick={giveAgain}>
-              {pending === "again" ? "Working..." : "Gift again"}
-            </Button>
-          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
