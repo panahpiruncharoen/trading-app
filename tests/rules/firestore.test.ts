@@ -356,6 +356,52 @@ describe("donations", () => {
     await assertFails(setDoc(doc(as("alice"), "donations/req1_alice_1"), donation("alice", { attempt: 1 })))
   })
 
+  it("can't be offered by anyone once the request is completed", async () => {
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(setDoc(doc(as("carol"), "donations/req1_carol_0"), donation("carol")))
+  })
+
+  it("can't be accepted once the request is completed, but can once it is removed", async () => {
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
+    await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
+    await assertSucceeds(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
+  })
+
+  it("marks its request completed in the same write that completes it", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    const db = as("bob")
+    const batch = writeBatch(db)
+    batch.update(doc(db, "donations/req1_alice_0"), {
+      requesterReceived: true, status: "completed", closedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    })
+    batch.update(doc(db, "posts/req1"), { status: "completed", completedBy: "req1_alice_0" })
+    await assertSucceeds(batch.commit())
+  })
+
+  it("can't mark a request completed without completing a donation for it", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    // the owner, the giver and a stranger alike
+    for (const uid of ["bob", "alice", "carol"]) {
+      await assertFails(updateDoc(doc(as(uid), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
+    }
+    // a completed donation for another request doesn't count
+    await seed("posts/req2", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
+    await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
+    await assertFails(updateDoc(doc(as("bob"), "posts/req2"), { status: "completed", completedBy: "req1_alice_0" }))
+    // and a stranger can't use someone else's completed donation
+    await assertFails(updateDoc(doc(as("carol"), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
+    await assertSucceeds(updateDoc(doc(as("alice"), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
+  })
+
+  it("can't reopen a completed request", async () => {
+    await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { status: "open" }))
+    await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { completedBy: "other" }))
+  })
+
   it("can only be read by the giver and the requester", async () => {
     await seedDonation()
     await assertSucceeds(getDoc(doc(as("alice"), "donations/req1_alice_0")))

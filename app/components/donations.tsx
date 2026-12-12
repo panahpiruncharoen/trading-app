@@ -11,6 +11,8 @@ import {
   isClosed,
   isVisible,
   offerDonation,
+  REQUEST_COMPLETED,
+  type RequestStatus,
   partnerOf,
   subscribeDonations,
   updateDonation,
@@ -229,7 +231,7 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
 }
 
 type GiftButtonProps = {
-  post: { id: string, uid: string, title: string }
+  post: { id: string, uid: string, title: string, status: RequestStatus }
   className?: string
 }
 
@@ -259,13 +261,18 @@ export function GiftButton({ post, className }: GiftButtonProps) {
       }
     } catch (error) {
       console.error(error)
-      setError("Could not send your offer. The request may have been removed, or one of you has blocked the other")
+      setError(error instanceof Error && error.message === REQUEST_COMPLETED
+        ? error.message
+        : "Could not send your offer. The request may have been removed or fulfilled, or one of you has blocked the other")
     } finally {
       setPending(false)
     }
   }
 
   if (user?.uid === post.uid) return null
+  if (post.status === "completed") {
+    return <Button type="button" className={className} disabled>Fulfilled</Button>
+  }
   return (
     <>
       <Button type="button" className={className} disabled={pending} onClick={gift}>

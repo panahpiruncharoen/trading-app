@@ -95,6 +95,8 @@ Fields:
 - uid: string
 - type: string ("exchange", "donation", "request")
 - images: array[string] (image storage paths, max size = 5)
+- status: string (request posts only: "open", "completed"; missing means "open". Set to "completed" in the same transaction that completes a donation for it, after which no one can offer or accept a donation for it. A "partial" status may be added later so several givers can donate toward one goal)
+- completedBy: string (the donation id that completed the request, which the rules check)
 
 ## Collections: chats
 
@@ -113,7 +115,7 @@ Fields:
 
 Path: /donations/{postId}_{giverUid}_{attempt}
 
-A gift offered for a request post (see app/lib/donations.ts). A new attempt can only be created once the previous one is rejected or cancelled, so a giver never has two open donations for the same request, and can never offer again after a completed one. Documents are never deleted; they are the transaction history.
+A gift offered for a request post (see app/lib/donations.ts). A new attempt can only be created once the previous one is rejected or cancelled, so a giver never has two open donations for the same request. Once any donation for a request is completed, the post is marked completed and takes no more offers from anyone. Documents are never deleted; they are the transaction history.
 
 Status flow: requested → accepted | rejected | cancelled; accepted → cancelled (or disputed once either side has confirmed) → completed when both confirmations are true. Closed donations (rejected, cancelled, completed) leave the active list 3 days after closedAt.
 

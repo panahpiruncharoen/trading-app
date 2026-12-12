@@ -61,6 +61,22 @@ test("a gift goes from offer to completed, with both sides confirming", async ({
   await expect(dialog(page)).toContainText("Requester received them: confirmed")
 })
 
+test("a completed request takes no more offers from anyone", async ({ page, browser }) => {
+  await login(page, alice)
+  await gift(page)
+  const bobPage = await signedIn(browser, bob)
+  await openOffer(bobPage)
+  await bobPage.getByRole("button", { name: "Accept" }).click()
+  await dialog(page).getByRole("button", { name: "I sent the items" }).click()
+  await expect(dialog(bobPage)).toContainText("Giver sent the items: confirmed")
+  await dialog(bobPage).getByRole("button", { name: "I received the items" }).click()
+  await expect(dialog(bobPage)).toContainText("Completed")
+
+  const carol = await createUser("Carol", "Lee")
+  const carolPage = await signedIn(browser, carol)
+  await expect(card(carolPage, "Blankets").getByRole("button", { name: "Fulfilled" })).toBeDisabled()
+})
+
 test("gifting again shows the unfinished donation instead of a new one", async ({ page }) => {
   await login(page, alice)
   await gift(page)

@@ -19,6 +19,16 @@ service cloud.firestore {
         && imageAt(d, postId, 3) && imageAt(d, postId, 4));
     }
 
+    // keep in sync with updateDonation in app/lib/donations.ts
+    function completesPost(d, postId) {
+      return d.postId == postId && d.status == 'completed'
+        && (d.giverUid == request.auth.uid || d.requesterUid == request.auth.uid);
+    }
+    // a completed request takes no more offers, see app/lib/donations.ts
+    function postOpen(postId) {
+      return get(/databases/$(database)/documents/posts/$(postId)).data.get('status', 'open') != 'completed';
+    }
+
     match /posts/{postId} {
       allow read: if true;
       allow create: if signedIn()
@@ -30,10 +40,20 @@ service cloud.firestore {
         && str(request.resource.data.content, 5000)
         && validImages(request.resource.data, postId)
         && request.resource.data.timestamp == request.time;
-      allow update: if signedIn() && resource.data.uid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','content'])
-        && str(request.resource.data.title, 200)
-        && str(request.resource.data.content, 5000);
+      allow update: if signedIn() && (
+        (resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','content'])
+          && str(request.resource.data.title, 200)
+          && str(request.resource.data.content, 5000))
+        // a request is marked completed in the same transaction that completes a donation for it,
+        // by either side of that donation; posts made before status existed count as open
+        || (resource.data.type == 'request'
+          && resource.data.get('status', 'open') != 'completed'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','completedBy'])
+          && request.resource.data.status == 'completed'
+          && request.resource.data.completedBy is string
+          && completesPost(getAfter(/databases/$(database)/documents/donations/$(request.resource.data.completedBy)).data, postId))
+      );
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
@@ -102,7 +122,8 @@ service cloud.firestore {
     // a gift from giverUid for a request post, see app/lib/donations.ts
     // the id is {postId}_{giverUid}_{attempt}, and a new attempt can only be made once the
     // previous one was rejected or cancelled, so a giver never has two open donations for the
-    // same request, and can't offer again after completing one
+    // same request; once any donation for a request is completed, the post is marked completed
+    // and takes no more offers
     match /donations/{donationId} {
       function closed(status) { return status in ['rejected', 'cancelled', 'completed']; }
       function isGiver() { return request.auth.uid == resource.data.giverUid; }
@@ -148,6 +169,7 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time
         && request.resource.data.closedAt == null
         && !blockedEither(request.auth.uid, request.resource.data.requesterUid)
+        && postOpen(request.resource.data.postId)
         && (request.resource.data.attempt == 0
           || get(/databases/$(database)/documents/donations/$(request.resource.data.postId + '_' + request.auth.uid + '_' + string(request.resource.data.attempt - 1))).data.status in ['rejected', 'cancelled']);
 
@@ -157,7 +179,10 @@ service cloud.firestore {
           && changes(['status','updatedAt','closedAt'])
           && (closesWith('rejected')
             || (request.resource.data.status == 'accepted' && request.resource.data.closedAt == null
-              && !blockedEither(resource.data.giverUid, resource.data.requesterUid))))
+              && !blockedEither(resource.data.giverUid, resource.data.requesterUid)
+              // a removed request can still be accepted, a completed one can't
+              && (!exists(/databases/$(database)/documents/posts/$(resource.data.postId))
+                || postOpen(resource.data.postId)))))
         // either side can cancel an open donation; once someone has confirmed delivery
         // it becomes disputed instead, keeping the items reserved until it is resolved
         || ((isGiver() || isRequester()) && resource.data.status in ['requested', 'accepted']
