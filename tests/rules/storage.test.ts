@@ -58,8 +58,9 @@ describe("post images", () => {
   })
 
   it("can be read by anyone but only deleted by the author", async () => {
-    await env.withSecurityRulesDisabled((context) =>
-      uploadBytes(ref(context.storage(), "images/alice/posts/p1/0"), new Uint8Array(10), { contentType: "image/png" }))
+    await env.withSecurityRulesDisabled(async (context) => {
+      await uploadBytes(ref(context.storage(), "images/alice/posts/p1/0"), new Uint8Array(10), { contentType: "image/png" })
+    })
     await assertSucceeds(getBytes(ref(env.unauthenticatedContext().storage(), "images/alice/posts/p1/0")))
     await assertFails(deleteObject(ref(as("bob"), "images/alice/posts/p1/0")))
     await assertSucceeds(deleteObject(ref(as("alice"), "images/alice/posts/p1/0")))
