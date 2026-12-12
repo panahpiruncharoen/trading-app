@@ -42,18 +42,20 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   const isBlocked = !isOwnProfile && (await getDoc(doc(db, "users", user.uid, "blocked", uid))).exists()
   // sorted here rather than with orderBy, which would need a composite index
   const postDocs = await getDocs(query(collection(db, "posts"), where("uid", "==", uid)))
-  const posts = await Promise.all(postDocs.docs
-    .map((post) => ({ id: post.id, ...post.data() }))
-    .sort((a, b) => (b.timestamp?.toMillis() ?? 0) - (a.timestamp?.toMillis() ?? 0))
-    .map(async (post) => ({
-      id: post.id,
+  const posts = await Promise.all([...postDocs.docs]
+    .sort((a, b) => (b.data().timestamp?.toMillis() ?? 0) - (a.data().timestamp?.toMillis() ?? 0))
+    .map(async (snapshot) => {
+      const post = snapshot.data()
+      return {
+      id: snapshot.id,
       type: post.type,
       title: post.title ?? "",
       content: post.content ?? "",
       // posts made before images existed have none
       images: await getImageUrls(post.images),
       timestamp: post.timestamp?.toDate().toLocaleDateString("en-GB") ?? "",
-    })))
+      }
+    }))
   return {
     uid,
     isOwnProfile,
