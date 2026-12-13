@@ -125,7 +125,6 @@ service cloud.firestore {
     // same request; once any donation for a request is completed, the post is marked completed
     // and takes no more offers
     match /donations/{donationId} {
-      function closed(status) { return status in ['rejected', 'cancelled', 'completed']; }
       function isGiver() { return request.auth.uid == resource.data.giverUid; }
       function isRequester() { return request.auth.uid == resource.data.requesterUid; }
       function changes(keys) {
@@ -190,6 +189,13 @@ service cloud.firestore {
           && (resource.data.giverSent || resource.data.requesterReceived
             ? request.resource.data.status == 'disputed' && request.resource.data.closedAt == null
             : closesWith('cancelled')))
+        // an offer still waiting for an answer when its request was completed by another donation
+        // is closed as inactive by either side, see closeInactiveOffers in app/lib/donations.ts
+        || ((isGiver() || isRequester()) && resource.data.status == 'requested'
+          && changes(['status','updatedAt','closedAt'])
+          && closesWith('inactive')
+          && exists(/databases/$(database)/documents/posts/$(resource.data.postId))
+          && !postOpen(resource.data.postId))
         // each side confirms only their own half of the delivery
         || (isGiver() && resource.data.status in ['accepted', 'disputed'] && !resource.data.giverSent
           && changes(['giverSent','status','updatedAt','closedAt'])

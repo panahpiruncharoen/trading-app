@@ -395,6 +395,25 @@ describe("donations", () => {
     await assertSucceeds(updateDoc(doc(as("alice"), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
   })
 
+  it("is closed as inactive by either side once its request is completed by another donation", async () => {
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    const inactive = { status: "inactive", closedAt: serverTimestamp() }
+    // not while the request is still open
+    await assertFails(change(as("bob"), inactive, "req1_carol_0"))
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(change(as("alice"), inactive, "req1_carol_0"))
+    await assertFails(change(as("bob"), { status: "inactive" }, "req1_carol_0"))
+    await assertSucceeds(change(as("carol"), inactive, "req1_carol_0"))
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    await assertSucceeds(change(as("bob"), inactive, "req1_carol_0"))
+  })
+
+  it("isn't closed as inactive once it was accepted", async () => {
+    await seed("donations/req1_carol_0", { ...donation("carol"), status: "accepted", createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(change(as("bob"), { status: "inactive", closedAt: serverTimestamp() }, "req1_carol_0"))
+  })
+
   it("can't reopen a completed request", async () => {
     await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
     await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })

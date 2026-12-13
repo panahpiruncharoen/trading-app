@@ -81,6 +81,12 @@ describe("getAllowedActions", () => {
     expect(getAllowedActions(donation(), "requester")).toEqual(["accept", "reject", "cancel"])
     expect(getAllowedActions(donation(), "giver")).toEqual(["cancel"])
   })
+
+  it("offers nothing on an offer closed as inactive", () => {
+    const inactive = donation({ status: "inactive", closedAt: new Date(0) })
+    expect(getAllowedActions(inactive, "requester")).toEqual([])
+    expect(getAllowedActions(inactive, "giver")).toEqual([])
+  })
 })
 
 describe("isVisible", () => {
@@ -89,6 +95,10 @@ describe("isVisible", () => {
   it("always shows open donations", () => {
     expect(isVisible(donation({ status: "accepted", updatedAt: new Date(0) }), now)).toBe(true)
     expect(isVisible(donation({ status: "disputed" }), now)).toBe(true)
+  })
+
+  it("treats an inactive offer as closed", () => {
+    expect(isVisible(donation({ status: "inactive", closedAt: new Date(now - VISIBLE_AFTER_CLOSING_MS) }), now)).toBe(false)
   })
 
   it("shows a closed donation for 3 days after it closed", () => {
