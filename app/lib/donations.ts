@@ -181,12 +181,18 @@ export function getRequestStatus(data: { status?: unknown } | undefined): Reques
 export const REQUEST_COMPLETED = "This request has already been fulfilled"
 export const REQUEST_RESERVED = "This request has already accepted someone else's offer"
 
-// the donation the giver already has for this request, or a new offer when there isn't one;
-// a reserved or completed request takes no more offers, though the giver it is reserved for
-// or completed by still sees theirs
+// a giver can offer again once their previous attempt was rejected or cancelled (including a
+// dispute resolved as unsuccessful), straight away; keep in sync with the donations create rule
+export function canOfferAgain(latest: Donation | undefined) {
+  return !latest || latest.status === "rejected" || latest.status === "cancelled"
+}
+
+// the donation the giver already has for this request, or a new offer when there isn't one
+// or the last one failed; a reserved or completed request takes no more offers, though the
+// giver it is reserved for or completed by still sees theirs
 export async function offerDonation(db: Firestore, giverUid: string, post: RequestPost) {
   const latest = getLatest(await getGifts(db, giverUid, post.id))
-  if (latest && (latest.status === "completed" || !isClosed(latest.status) || isVisible(latest))) {
+  if (latest && !canOfferAgain(latest)) {
     return { id: latest.id, created: false }
   }
   const postSnapshot = await getDoc(doc(db, "posts", post.id))

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  canOfferAgain,
   getAllowedActions,
   getDonationId,
   getLatest,
@@ -120,6 +121,20 @@ describe("getLatest", () => {
   it("picks the highest attempt", () => {
     expect(getLatest([])).toBeUndefined()
     expect(getLatest([donation({ attempt: 0 }), donation({ attempt: 2 }), donation({ attempt: 1 })])?.attempt).toBe(2)
+  })
+})
+
+describe("canOfferAgain", () => {
+  it("allows a new offer right after a rejected or cancelled one, even while it is still listed", () => {
+    expect(canOfferAgain(undefined)).toBe(true)
+    expect(canOfferAgain(donation({ status: "rejected", closedAt: new Date() }))).toBe(true)
+    expect(canOfferAgain(donation({ status: "cancelled", closedAt: new Date() }))).toBe(true)
+  })
+
+  it("keeps the existing donation while it is open, completed or inactive", () => {
+    for (const status of ["requested", "accepted", "disputed", "completed", "inactive"] as const) {
+      expect(canOfferAgain(donation({ status }))).toBe(false)
+    }
   })
 })
 
