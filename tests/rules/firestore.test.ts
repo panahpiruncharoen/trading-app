@@ -297,6 +297,14 @@ function change(db: Firestore, fields: Record<string, unknown>, id = "req1_alice
   return updateDoc(doc(db, "donations", id), { updatedAt: serverTimestamp(), ...fields })
 }
 
+// the second confirmation, written with its request marked completed as updateDonation does
+function complete(db: Firestore, fields: Record<string, unknown>, id = "req1_alice_0") {
+  const batch = writeBatch(db)
+  batch.update(doc(db, "donations", id), { updatedAt: serverTimestamp(), status: "completed", closedAt: serverTimestamp(), ...fields })
+  batch.update(doc(db, "posts/req1"), { status: "completed", completedBy: id })
+  return batch.commit()
+}
+
 describe("donations", () => {
   beforeEach(async () => {
     await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
@@ -378,6 +386,26 @@ describe("donations", () => {
     })
     batch.update(doc(db, "posts/req1"), { status: "completed", completedBy: "req1_alice_0" })
     await assertSucceeds(batch.commit())
+  })
+
+  it("can't be completed while its request is left open", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    const completed = { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }
+    await assertFails(change(as("bob"), completed))
+    // the giver's confirmation can't skip it either
+    await seedDonation({ status: "accepted", requesterReceived: true })
+    await assertFails(change(as("alice"), { giverSent: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(complete(as("alice"), { giverSent: true }))
+  })
+
+  it("can be completed without touching its request once that is already completed or removed", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    const completed = { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_carol_0" })
+    await assertSucceeds(change(as("bob"), completed))
+    await seedDonation({ status: "accepted", giverSent: true })
+    await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
+    await assertSucceeds(change(as("bob"), completed))
   })
 
   it("can't mark a request completed without completing a donation for it", async () => {
@@ -500,13 +528,13 @@ describe("donations", () => {
     await assertFails(change(as("alice"), { giverSent: true, status: "completed", closedAt: serverTimestamp() }))
     await assertSucceeds(change(as("alice"), { giverSent: true }))
     await assertFails(change(as("bob"), { requesterReceived: true }))
-    await assertSucceeds(change(as("bob"), { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(complete(as("bob"), { requesterReceived: true }))
   })
 
   it("can still be completed by both confirmations while disputed", async () => {
     await seedDonation({ status: "disputed", giverSent: true })
     await assertFails(change(as("bob"), { status: "cancelled", closedAt: serverTimestamp() }))
-    await assertSucceeds(change(as("bob"), { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(complete(as("bob"), { requesterReceived: true }))
   })
 })
 
