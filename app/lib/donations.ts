@@ -36,7 +36,7 @@ export type Donation = {
 
 export const DonationStatusList: Record<DonationStatus, { label: string, description: string }> = {
   requested: { label: "Requested", description: "Waiting for the requester to accept or reject the offer" },
-  accepted: { label: "Accepted", description: "The giver sends the items, then both sides confirm delivery" },
+  accepted: { label: "Accepted", description: "The giver marks the items as sent, then the requester confirms receiving them" },
   rejected: { label: "Rejected", description: "The requester didn't accept this offer" },
   cancelled: { label: "Cancelled", description: "This donation was cancelled" },
   disputed: { label: "Disputed", description: "Only one side confirmed delivery; the items stay reserved until it's resolved" },
@@ -122,11 +122,10 @@ export function getTransition(donation: Donation, uid: string, action: DonationA
           ? `I confirmed sending ${title}. The donation is complete!`
           : `I've sent ${title}. Please confirm once you receive it.` }
       }
-      if (isRequester && !donation.requesterReceived) {
-        const status = donation.giverSent ? "completed" : donation.status
-        return { status, requesterReceived: true, message: status === "completed"
-          ? `I received ${title}. The donation is complete, thank you!`
-          : `I've received ${title}.` }
+      // the requester can only confirm receiving items the giver has marked as sent
+      if (isRequester && donation.giverSent && !donation.requesterReceived) {
+        return { status: "completed", requesterReceived: true,
+          message: `I received ${title}. The donation is complete, thank you!` }
       }
       return null
     }

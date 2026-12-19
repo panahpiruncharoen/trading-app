@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react"
 import { useNavigate } from "react-router"
 import { doc, getDoc, onSnapshot } from "firebase/firestore"
-import { CircleCheckIcon, CircleIcon } from "lucide-react"
+import { CheckIcon, CircleAlertIcon, GiftIcon, HandshakeIcon, PackageCheckIcon, TruckIcon, XIcon, type LucideIcon } from "lucide-react"
 import { db } from "~/lib/firebase"
 import { UserContext } from "~/lib/context"
 import {
@@ -90,13 +90,93 @@ export function DonationStatusBadge({ status }: { status: DonationStatus }) {
   return <Badge variant="outline" className={statusStyles[status]}>{DonationStatusList[status].label}</Badge>
 }
 
-function Confirmation({ label, done }: { label: string, done: boolean }) {
-  const Icon = done ? CircleCheckIcon : CircleIcon
+type StepState = "done" | "current" | "upcoming" | "stopped" | "disputed"
+
+type Step = {
+  key: "offered" | "accepted" | "sent" | "received" | "completed"
+  icon: LucideIcon
+  label: string
+  // shown under the label, depending on how far the donation has got
+  detail?: string
+}
+
+// the donation as a parcel tracker: each step is done, in progress, or still to come;
+// a closed donation stops at the step it didn't get past
+function getSteps(donation: Donation, isGiver: boolean, partner: string) {
+  const { status, giverSent, requesterReceived } = donation
+  const accepted = ["accepted", "disputed", "completed"].includes(status)
+  const steps: Step[] = [
+    { key: "offered", icon: GiftIcon, label: "Offer made",
+      detail: isGiver ? `You offered the items to ${partner}` : `${partner} offered you the items` },
+    { key: "accepted", icon: HandshakeIcon, label: "Offer accepted",
+      detail: accepted ? undefined : isGiver ? `Waiting for ${partner} to accept` : "Accept the offer to continue" },
+    { key: "sent", icon: TruckIcon, label: "Items sent",
+      detail: giverSent ? undefined : isGiver ? "Press \"I sent the items\" once they're on the way" : `Waiting for ${partner} to send the items` },
+    { key: "received", icon: PackageCheckIcon, label: "Items received",
+      detail: requesterReceived ? undefined : isGiver ? `Waiting for ${partner} to confirm they arrived` : "Press \"I received the items\" once they arrive" },
+    { key: "completed", icon: CheckIcon, label: "Donation completed" },
+  ]
+  const done = [true, accepted, giverSent, requesterReceived, status === "completed"]
+  // the first step not yet done is where the donation is now
+  const at = done.indexOf(false)
+  return steps.map((step, index): Step & { state: StepState } => {
+    if (done[index]) return { ...step, detail: index === 0 ? step.detail : undefined, state: "done" }
+    if (index !== at) return { ...step, detail: undefined, state: "upcoming" }
+    if (status === "disputed") return { ...step, detail: DonationStatusList.disputed.description, state: "disputed" }
+    if (isClosed(status)) {
+      return { ...step, label: DonationStatusList[status].label, detail: DonationStatusList[status].description, state: "stopped" }
+    }
+    return { ...step, state: "current" }
+  })
+}
+
+const stepStyles: Record<StepState, { dot: string, label: string }> = {
+  done: { dot: "border-emerald-600 bg-emerald-600 text-white", label: "text-foreground" },
+  current: { dot: "border-primary bg-background text-primary ring-4 ring-primary/15", label: "font-medium text-foreground" },
+  upcoming: { dot: "border-border bg-background text-muted-foreground", label: "text-muted-foreground" },
+  stopped: { dot: "border-destructive bg-destructive text-white", label: "font-medium text-destructive" },
+  disputed: { dot: "border-amber-500 bg-amber-500 text-white", label: "font-medium text-amber-700 dark:text-amber-400" },
+}
+
+function DonationTracker({ donation, isGiver, partner }: { donation: Donation, isGiver: boolean, partner: string }) {
+  const steps = getSteps(donation, isGiver, partner)
+  // nothing after a stopped step will happen, so it isn't shown
+  const shown = steps.slice(0, steps.findIndex((step) => step.state === "stopped") + 1 || steps.length)
   return (
-    <p className={cn("flex items-center gap-2", done ? "text-foreground" : "text-muted-foreground")}>
-      <Icon className={cn("size-4", done && "text-emerald-600")} />
-      {label}: {done ? "confirmed" : "not yet"}
-    </p>
+    <ol aria-label="Donation progress" className="flex flex-col rounded-lg border p-3">
+      {shown.map((step, index) => {
+        const Icon = step.state === "done" ? CheckIcon
+          : step.state === "stopped" ? XIcon
+          : step.state === "disputed" ? CircleAlertIcon
+          : step.icon
+        const last = index === shown.length - 1
+        return (
+          <li key={step.key} data-step={step.key} data-state={step.state} className="flex gap-3">
+            <div className="flex flex-col items-center">
+              <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+                stepStyles[step.state].dot)}>
+                <Icon className="size-3.5" strokeWidth={3} />
+              </span>
+              {!last && (
+                <span className={cn("my-1 w-0.5 flex-1 rounded-full",
+                  step.state === "done" && shown[index + 1].state === "done" ? "bg-emerald-600"
+                    : step.state === "done" ? "bg-gradient-to-b from-emerald-600 to-border" : "bg-border")} />
+              )}
+            </div>
+            <div className={cn("min-w-0 pt-0.5", !last && "pb-4")}>
+              <p className={cn("text-sm", stepStyles[step.state].label)}>{step.label}</p>
+              {step.detail && <p className="text-xs text-muted-foreground">{step.detail}</p>}
+              {step.key === "offered" && donation.createdAt && (
+                <p className="text-xs text-muted-foreground">{donation.createdAt.toLocaleDateString("en-GB")}</p>
+              )}
+              {step.key === "completed" && step.state === "done" && donation.closedAt && (
+                <p className="text-xs text-muted-foreground">{donation.closedAt.toLocaleDateString("en-GB")}</p>
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ol>
   )
 }
 
@@ -180,12 +260,7 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
               <p className="text-muted-foreground">Status</p>
               <DonationStatusBadge status={donation.status} />
             </div>
-            {["accepted", "disputed", "completed"].includes(donation.status) && (
-              <div className="flex flex-col gap-1 rounded-lg border p-3">
-                <Confirmation label={isGiver ? "You sent the items" : "Giver sent the items"} done={donation.giverSent} />
-                <Confirmation label={isGiver ? "Requester received them" : "You received them"} done={donation.requesterReceived} />
-              </div>
-            )}
+            <DonationTracker donation={donation} isGiver={isGiver} partner={partnerName ?? "..."} />
             {donation.status === "completed" && donation.closedAt && (
               <p className="text-xs text-muted-foreground">
                 Completed on {donation.closedAt.toLocaleDateString("en-GB")}. It leaves your active donations after 3 days.

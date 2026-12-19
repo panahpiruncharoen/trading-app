@@ -196,11 +196,13 @@ service cloud.firestore {
           && closesWith('inactive')
           && exists(/databases/$(database)/documents/posts/$(resource.data.postId))
           && !postOpen(resource.data.postId))
-        // each side confirms only their own half of the delivery
+        // each side confirms only their own half of the delivery, the giver first
         || (isGiver() && resource.data.status in ['accepted', 'disputed'] && !resource.data.giverSent
           && changes(['giverSent','status','updatedAt','closedAt'])
           && request.resource.data.giverSent == true && afterConfirming())
-        || (isRequester() && resource.data.status in ['accepted', 'disputed'] && !resource.data.requesterReceived
+        // the requester can only confirm receiving items the giver has marked as sent
+        || (isRequester() && resource.data.status in ['accepted', 'disputed'] && resource.data.giverSent
+          && !resource.data.requesterReceived
           && changes(['requesterReceived','status','updatedAt','closedAt'])
           && request.resource.data.requesterReceived == true && afterConfirming())
       );

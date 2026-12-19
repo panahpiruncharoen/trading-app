@@ -128,7 +128,7 @@ Fields:
 - attempt: number
 - status: string ("requested", "accepted", "rejected", "cancelled", "disputed", "completed", "inactive")
 - giverSent: boolean (only the giver can set it)
-- requesterReceived: boolean (only the requester can set it)
+- requesterReceived: boolean (only the requester can set it, and only after giverSent is true)
 - createdAt: timestamp
 - updatedAt: timestamp
 - closedAt: timestamp | null

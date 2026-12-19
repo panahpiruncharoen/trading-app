@@ -58,14 +58,19 @@ describe("getTransition", () => {
   it("lets each side confirm only their own half, once", () => {
     const accepted = donation({ status: "accepted" })
     expect(getTransition(accepted, "giver", "confirm")).toMatchObject({ status: "accepted", giverSent: true })
-    expect(getTransition(accepted, "requester", "confirm")).toMatchObject({ status: "accepted", requesterReceived: true })
     expect(getTransition(donation({ status: "accepted", giverSent: true }), "giver", "confirm")).toBeNull()
     expect(getTransition(accepted, "stranger", "confirm")).toBeNull()
   })
 
-  it("completes with the second confirmation, whichever comes last", () => {
+  it("lets the requester confirm receipt only after the giver marked the items as sent", () => {
+    expect(getTransition(donation({ status: "accepted" }), "requester", "confirm")).toBeNull()
+    expect(getTransition(donation({ status: "disputed" }), "requester", "confirm")).toBeNull()
+    expect(getAllowedActions(donation({ status: "accepted" }), "requester")).toEqual(["cancel"])
+    expect(getAllowedActions(donation({ status: "accepted", giverSent: true }), "requester")).toEqual(["confirm", "cancel"])
+  })
+
+  it("completes when the requester confirms receipt", () => {
     expect(getTransition(donation({ status: "accepted", giverSent: true }), "requester", "confirm")?.status).toBe("completed")
-    expect(getTransition(donation({ status: "accepted", requesterReceived: true }), "giver", "confirm")?.status).toBe("completed")
     expect(getTransition(donation({ status: "disputed", giverSent: true }), "requester", "confirm")?.status).toBe("completed")
   })
 
