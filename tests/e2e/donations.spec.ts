@@ -159,6 +159,30 @@ test("a rejected offer is shown as rejected and can't be gifted again from the d
   await expect(dialog(page).getByRole("button", { name: "Gift again" })).toHaveCount(0)
 })
 
+test("a giver can offer again right after their offer is rejected or cancelled", async ({ page, browser }) => {
+  await login(page, alice)
+  await gift(page)
+  const bobPage = await signedIn(browser, bob)
+  await openOffer(bobPage)
+  await bobPage.getByRole("button", { name: "Reject" }).click()
+  await expect(dialog(page)).toContainText("Donation rejected")
+
+  // the rejected offer is still listed, but gifting from the home page makes a new attempt
+  await page.goto("/")
+  await card(page, "Blankets").getByRole("button", { name: "Gift" }).click()
+  await expect(page).toHaveURL(new RegExp(`\\?donation=req1_${alice.uid}_1$`))
+  await expect(dialog(page)).toContainText("Requested")
+
+  await dialog(page).getByRole("button", { name: "Cancel donation" }).click()
+  await dialog(page).getByRole("button", { name: "Yes, cancel donation" }).click()
+  await expect(dialog(page)).toContainText("Cancelled")
+
+  await page.goto("/")
+  await card(page, "Blankets").getByRole("button", { name: "Gift" }).click()
+  await expect(page).toHaveURL(new RegExp(`\\?donation=req1_${alice.uid}_2$`))
+  await expect(dialog(page)).toContainText("Requested")
+})
+
 test("either side can cancel, after confirming they mean it", async ({ page }) => {
   await login(page, alice)
   await gift(page)
