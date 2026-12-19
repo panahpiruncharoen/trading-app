@@ -112,6 +112,10 @@ export function getTransition(donation: Donation, uid: string, action: DonationA
         : { status: "rejected", message: `Thank you, but I can't accept your offer of ${title}.` }
     case "cancel":
       if (!(isGiver || isRequester) || !["requested", "accepted"].includes(donation.status)) return null
+      // once the requester accepts, the giver may already have sent the items without marking
+      // them as sent, so only the giver can cancel; the requester can report a problem once
+      // the giver confirms sending
+      if (isRequester && donation.status === "accepted" && !donation.giverSent) return null
       return donation.giverSent || donation.requesterReceived
         ? { status: "disputed", message: `I reported a problem with the donation of ${title}, so it is now disputed.` }
         : { status: "cancelled", message: `I cancelled the donation of ${title}.` }

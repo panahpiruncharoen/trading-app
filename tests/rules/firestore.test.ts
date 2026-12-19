@@ -417,12 +417,12 @@ describe("donations", () => {
     await assertFails(change(as("carol"), { status: "inactive", closedAt: serverTimestamp() }, "req1_carol_0"))
   })
 
-  it.each(["alice", "bob"])("reopens its request when %s cancels it", async (uid) => {
+  it("reopens its request when the giver cancels it", async () => {
     await seedDonation({ status: "accepted" })
     await seed("posts/req1", reserved)
     const cancel = { status: "cancelled", closedAt: serverTimestamp() }
-    await assertFails(change(as(uid), cancel))
-    const db = as(uid)
+    await assertFails(change(as("alice"), cancel))
+    const db = as("alice")
     const batch = writeBatch(db)
     batch.update(doc(db, "donations/req1_alice_0"), { ...cancel, updatedAt: serverTimestamp() })
     batch.update(doc(db, "posts/req1"), { status: "open", reservedBy: deleteField() })
@@ -563,7 +563,24 @@ describe("donations", () => {
     await assertFails(change(as("bob"), { status: "accepted", updatedAt: Timestamp.fromMillis(0) }))
   })
 
-  it("can be cancelled by either side while open", async () => {
+  it("can be cancelled by either side before it is accepted", async () => {
+    await seedDonation()
+    await assertFails(change(as("carol"), { status: "cancelled", closedAt: serverTimestamp() }))
+    await assertSucceeds(change(as("bob"), { status: "cancelled", closedAt: serverTimestamp() }))
+  })
+
+  it("can't be cancelled by the requester once accepted, as the items may already be on their way", async () => {
+    await seedDonation({ status: "accepted" })
+    await seed("posts/req1", reserved)
+    const db = as("bob")
+    const batch = writeBatch(db)
+    batch.update(doc(db, "donations/req1_alice_0"), { status: "cancelled", closedAt: serverTimestamp(), updatedAt: serverTimestamp() })
+    batch.update(doc(db, "posts/req1"), { status: "open", reservedBy: deleteField() })
+    await assertFails(batch.commit())
+    await assertFails(change(as("bob"), { status: "disputed" }))
+  })
+
+  it("can be cancelled by the giver once accepted", async () => {
     await seedDonation({ status: "accepted" })
     await assertFails(change(as("carol"), { status: "cancelled", closedAt: serverTimestamp() }))
     await assertSucceeds(change(as("alice"), { status: "cancelled", closedAt: serverTimestamp() }))

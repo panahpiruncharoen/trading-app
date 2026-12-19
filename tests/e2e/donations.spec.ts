@@ -51,6 +51,9 @@ test("a gift goes from offer to completed, with both sides confirming", async ({
   await expect(dialog(bobPage)).toContainText("Accepted")
   // alice's open dialog follows along without reloading
   await expect(dialog(page)).toContainText("Accepted")
+  // alice may already have sent the items, so only she can cancel now
+  await expect(dialog(bobPage).getByRole("button", { name: "Cancel donation" })).toHaveCount(0)
+  await expect(dialog(page).getByRole("button", { name: "Cancel donation" })).toBeVisible()
 
   // bob can't confirm receiving items alice hasn't marked as sent
   await expect(step(bobPage, "sent")).toHaveAttribute("data-state", "current")
