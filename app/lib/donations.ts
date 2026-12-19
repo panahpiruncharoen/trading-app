@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -163,26 +164,31 @@ async function getGifts(db: Firestore, giverUid: string, postId: string) {
 type RequestPost = { id: string, uid: string, title: string }
 
 // keep in sync with posts.status in firestore.rules; posts made before status existed are open
-// a later "partial" status could let several givers donate toward one request
-export type RequestStatus = "open" | "completed"
+// a request is reserved while the donation the owner accepted for it is underway, and open
+// again if that donation is cancelled; a later "partial" status could let several givers
+// donate toward one request
+export type RequestStatus = "open" | "reserved" | "completed"
 
 export function getRequestStatus(data: { status?: unknown } | undefined): RequestStatus {
-  return data?.status === "completed" ? "completed" : "open"
+  const status = data?.status
+  return status === "completed" || status === "reserved" ? status : "open"
 }
 
 export const REQUEST_COMPLETED = "This request has already been fulfilled"
+export const REQUEST_RESERVED = "This request has already accepted someone else's offer"
 
 // the donation the giver already has for this request, or a new offer when there isn't one;
-// a completed request takes no more offers, though the giver who completed it still sees theirs
+// a reserved or completed request takes no more offers, though the giver it is reserved for
+// or completed by still sees theirs
 export async function offerDonation(db: Firestore, giverUid: string, post: RequestPost) {
   const latest = getLatest(await getGifts(db, giverUid, post.id))
   if (latest && (latest.status === "completed" || !isClosed(latest.status) || isVisible(latest))) {
     return { id: latest.id, created: false }
   }
   const postSnapshot = await getDoc(doc(db, "posts", post.id))
-  if (postSnapshot.exists() && getRequestStatus(postSnapshot.data()) === "completed") {
-    throw new Error(REQUEST_COMPLETED)
-  }
+  const requestStatus = postSnapshot.exists() ? getRequestStatus(postSnapshot.data()) : "open"
+  if (requestStatus === "completed") throw new Error(REQUEST_COMPLETED)
+  if (requestStatus === "reserved") throw new Error(REQUEST_RESERVED)
   const attempt = latest ? latest.attempt + 1 : 0
   const id = getDonationId(post.id, giverUid, attempt)
   try {
@@ -212,8 +218,9 @@ export async function offerDonation(db: Firestore, giverUid: string, post: Reque
   return { id, created: true }
 }
 
-// read and written in one transaction, so the second delivery confirmation always sees the first,
-// and completing a donation marks its request completed in the same write
+// read and written in one transaction, so the second delivery confirmation always sees the first;
+// accepting a donation reserves its request, cancelling it reopens the request, and completing
+// it marks the request completed, each in the same write
 export async function updateDonation(db: Firestore, uid: string, id: string, action: DonationAction, { silent = false } = {}) {
   const ref = doc(db, "donations", id)
   const { donation, transition } = await runTransaction(db, async (transaction) => {
@@ -224,10 +231,15 @@ export async function updateDonation(db: Firestore, uid: string, id: string, act
     if (!transition) throw new Error("This donation has changed, so that is no longer possible")
     const postRef = doc(db, "posts", donation.postId)
     // the request may have been removed since the offer was made
-    const post = action === "accept" || transition.status === "completed" ? await transaction.get(postRef) : null
+    const touchesPost = action === "accept" || transition.status === "completed" || transition.status === "cancelled"
+    const post = touchesPost ? await transaction.get(postRef) : null
     const requestStatus = post?.exists() ? getRequestStatus(post.data()) : null
+    const reservedForThis = requestStatus === "reserved" && post?.data()?.reservedBy === id
     if (action === "accept" && requestStatus === "completed") {
       throw new Error("This donation's request has already been fulfilled by someone else")
+    }
+    if (action === "accept" && requestStatus === "reserved") {
+      throw new Error("This donation's request has already accepted someone else's offer")
     }
     const { message, ...fields } = transition
     transaction.update(ref, {
@@ -235,7 +247,13 @@ export async function updateDonation(db: Firestore, uid: string, id: string, act
       updatedAt: serverTimestamp(),
       ...(isClosed(fields.status) ? { closedAt: serverTimestamp() } : {}),
     })
-    if (transition.status === "completed" && requestStatus === "open") {
+    if (action === "accept" && requestStatus === "open") {
+      transaction.update(postRef, { status: "reserved", reservedBy: id })
+    }
+    if (transition.status === "cancelled" && reservedForThis) {
+      transaction.update(postRef, { status: "open", reservedBy: deleteField() })
+    }
+    if (transition.status === "completed" && (requestStatus === "open" || reservedForThis)) {
       transaction.update(postRef, { status: "completed", completedBy: id })
     }
     return { donation, transition }

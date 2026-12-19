@@ -95,7 +95,8 @@ Fields:
 - uid: string
 - type: string ("exchange", "donation", "request")
 - images: array[string] (image storage paths, max size = 5)
-- status: string (request posts only: "open", "completed"; missing means "open". Set to "completed" in the same transaction that completes a donation for it, after which no one can offer or accept a donation for it. A "partial" status may be added later so several givers can donate toward one goal)
+- status: string (request posts only: "open", "reserved", "completed"; missing means "open". Set to "reserved" in the same transaction in which the owner accepts a donation for it, and back to "open" in the same transaction that cancels that donation; set to "completed" in the same transaction that completes a donation for it. While reserved or completed no one else can offer or accept a donation for it, and the home page hides it. A "partial" status may be added later so several givers can donate toward one goal)
+- reservedBy: string (the accepted donation id the request is reserved for, which the rules check; removed when the request reopens)
 - completedBy: string (the donation id that completed the request, which the rules check)
 
 ## Collections: chats

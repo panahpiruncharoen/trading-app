@@ -10,6 +10,7 @@ import {
   Timestamp,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -297,6 +298,14 @@ function change(db: Firestore, fields: Record<string, unknown>, id = "req1_alice
   return updateDoc(doc(db, "donations", id), { updatedAt: serverTimestamp(), ...fields })
 }
 
+// accepting reserves the request in the same write, as updateDonation does
+function accept(db: Firestore, id = "req1_alice_0") {
+  const batch = writeBatch(db)
+  batch.update(doc(db, "donations", id), { status: "accepted", updatedAt: serverTimestamp() })
+  batch.update(doc(db, "posts/req1"), { status: "reserved", reservedBy: id })
+  return batch.commit()
+}
+
 describe("donations", () => {
   beforeEach(async () => {
     await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
@@ -367,6 +376,67 @@ describe("donations", () => {
     await assertFails(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
     await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
     await assertSucceeds(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
+  })
+
+  // the request as it is once bob accepted alice's gift
+  const reserved = { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "reserved", reservedBy: "req1_alice_0" }
+
+  it("reserves its request in the same write that accepts it", async () => {
+    await seedDonation()
+    await assertFails(change(as("bob"), { status: "accepted" }))
+    await assertSucceeds(accept(as("bob")))
+  })
+
+  it("can't reserve a request without accepting a donation for it", async () => {
+    await seedDonation()
+    await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { status: "reserved", reservedBy: "req1_alice_0" }))
+    // only the owner reserves it, even for an accepted donation
+    await seedDonation({ status: "accepted" })
+    await assertFails(updateDoc(doc(as("alice"), "posts/req1"), { status: "reserved", reservedBy: "req1_alice_0" }))
+  })
+
+  it("takes no new offers and can't accept another while reserved", async () => {
+    await seedDonation({ status: "accepted" })
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    await seed("posts/req1", reserved)
+    await assertFails(setDoc(doc(as("dave"), "donations/req1_dave_0"), donation("dave")))
+    const db = as("bob")
+    const batch = writeBatch(db)
+    batch.update(doc(db, "donations/req1_carol_0"), { status: "accepted", updatedAt: serverTimestamp() })
+    batch.update(doc(db, "posts/req1"), { reservedBy: "req1_carol_0" })
+    await assertFails(batch.commit())
+    // a waiting offer isn't closed as inactive, as the request may open again
+    await assertFails(change(as("carol"), { status: "inactive", closedAt: serverTimestamp() }, "req1_carol_0"))
+  })
+
+  it.each(["alice", "bob"])("reopens its request when %s cancels it", async (uid) => {
+    await seedDonation({ status: "accepted" })
+    await seed("posts/req1", reserved)
+    const cancel = { status: "cancelled", closedAt: serverTimestamp() }
+    await assertFails(change(as(uid), cancel))
+    const db = as(uid)
+    const batch = writeBatch(db)
+    batch.update(doc(db, "donations/req1_alice_0"), { ...cancel, updatedAt: serverTimestamp() })
+    batch.update(doc(db, "posts/req1"), { status: "open", reservedBy: deleteField() })
+    await assertSucceeds(batch.commit())
+    // and someone else can offer once it is open again
+    await assertSucceeds(setDoc(doc(as("carol"), "donations/req1_carol_0"), donation("carol")))
+  })
+
+  it("can't reopen a reserved request while its donation is still underway", async () => {
+    await seedDonation({ status: "disputed", giverSent: true })
+    await seed("posts/req1", reserved)
+    for (const uid of ["alice", "bob", "carol"]) {
+      await assertFails(updateDoc(doc(as(uid), "posts/req1"), { status: "open", reservedBy: deleteField() }))
+    }
+  })
+
+  it("completes a reserved request only with the donation it is reserved for", async () => {
+    await seed("posts/req1", { ...reserved, reservedBy: "req1_carol_0" })
+    await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
+    await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
+    await seed("posts/req1", reserved)
+    await assertSucceeds(updateDoc(doc(as("bob"), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
   })
 
   it("marks its request completed in the same write that completes it", async () => {
@@ -440,9 +510,9 @@ describe("donations", () => {
 
   it("can only be accepted or rejected by the requester", async () => {
     await seedDonation()
-    await assertFails(change(as("alice"), { status: "accepted" }))
-    await assertFails(change(as("carol"), { status: "accepted" }))
-    await assertSucceeds(change(as("bob"), { status: "accepted" }))
+    await assertFails(accept(as("alice")))
+    await assertFails(accept(as("carol")))
+    await assertSucceeds(accept(as("bob")))
   })
 
   it("is stamped closed when rejected", async () => {
@@ -454,7 +524,7 @@ describe("donations", () => {
   it("can't be accepted once the users have blocked each other", async () => {
     await seedDonation()
     await seed("users/alice/blocked/bob", { createdAt: Timestamp.now() })
-    await assertFails(change(as("bob"), { status: "accepted" }))
+    await assertFails(accept(as("bob")))
   })
 
   it("can't skip states or change who and what it is for", async () => {

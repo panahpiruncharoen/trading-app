@@ -13,6 +13,7 @@ import {
   closeInactiveOffers,
   offerDonation,
   REQUEST_COMPLETED,
+  REQUEST_RESERVED,
   type RequestStatus,
   partnerOf,
   subscribeDonations,
@@ -338,7 +339,7 @@ export function GiftButton({ post, className }: GiftButtonProps) {
       }
     } catch (error) {
       console.error(error)
-      setError(error instanceof Error && error.message === REQUEST_COMPLETED
+      setError(error instanceof Error && [REQUEST_COMPLETED, REQUEST_RESERVED].includes(error.message)
         ? error.message
         : "Could not send your offer. The request may have been removed or fulfilled, or one of you has blocked the other")
     } finally {

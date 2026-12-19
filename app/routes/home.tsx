@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, Timestamp } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, Timestamp, where } from "firebase/firestore";
 import { auth, db } from "~/lib/firebase"
 import { getImageUrls } from "~/lib/images"
 import { useContext } from "react";
@@ -21,7 +21,7 @@ import {
 } from "~/components/ui/card"
 import { getPostType } from "~/lib/post-types"
 import { GiftButton } from "~/components/donations"
-import { getRequestStatus, type RequestStatus } from "~/lib/donations"
+import { fromSnapshot, getRequestStatus, isClosed, type RequestStatus } from "~/lib/donations"
 
 
 export function meta({}: Route.MetaArgs) {
@@ -31,10 +31,22 @@ export function meta({}: Route.MetaArgs) {
   ];
 }
 
+// requests you already have an open gift for; you follow those from your donations instead
+async function getGiftedPostIds(uid: string) {
+  const gifts = await getDocs(query(collection(db, "donations"), where("giverUid", "==", uid)))
+  return new Set(gifts.docs.map(fromSnapshot)
+    .filter((donation) => !isClosed(donation.status))
+    .map((donation) => donation.postId))
+}
+
 export async function clientLoader() {
   await auth.authStateReady()
+  const uid = auth.currentUser?.uid
   // newest posts only, so the page never loads the whole collection
-  const posts = await getDocs(query(collection(db, "posts"), orderBy("timestamp", "desc"), limit(20)))
+  const [posts, gifted] = await Promise.all([
+    getDocs(query(collection(db, "posts"), orderBy("timestamp", "desc"), limit(20))),
+    uid ? getGiftedPostIds(uid) : new Set<string>(),
+  ])
   // each author is looked up once, even if they wrote several posts
   const usernames = new Map<string, Promise<string>>()
   function getUsername(uid: string) {
@@ -44,8 +56,11 @@ export async function clientLoader() {
     }
     return usernames.get(uid)!
   }
-  // your own posts are on your profile page instead
-  const otherPosts = posts.docs.filter((post) => post.data().uid !== auth.currentUser?.uid)
+  // your own posts are on your profile page instead; requests that are reserved for someone's
+  // accepted gift or already completed take no more offers, so nobody sees them here
+  const otherPosts = posts.docs.filter((post) => post.data().uid !== uid
+    && getRequestStatus(post.data()) === "open"
+    && !gifted.has(post.id))
   return Promise.all(otherPosts.map(async (post)=>{
     const data = post.data()
     // posts made before images existed have none
