@@ -29,10 +29,10 @@ async function gift(page: Page) {
   await expect(dialog(page)).toContainText("Requested")
 }
 
-// bob opens the offer from his donations list
+// bob opens alice's offer from his donations list
 async function openOffer(page: Page) {
   await page.goto("/exchanges")
-  await page.getByRole("button", { name: /Blankets/ }).click()
+  await page.getByRole("button", { name: /Blankets.*Alice/ }).click()
   await expect(dialog(page)).toContainText("A donation offer for you")
   await expect(dialog(page)).toContainText("Alice Smith")
 }
@@ -59,6 +59,32 @@ test("a gift goes from offer to completed, with both sides confirming", async ({
   await expect(dialog(bobPage)).toContainText("Completed")
   await expect(dialog(page)).toContainText("Completed")
   await expect(dialog(page)).toContainText("Requester received them: confirmed")
+})
+
+test("a completed request takes no more offers from anyone", async ({ page, browser }) => {
+  // carol offers too, before the request is fulfilled
+  const carol = await createUser("Carol", "Lee")
+  const carolPage = await signedIn(browser, carol)
+  await card(carolPage, "Blankets").getByRole("button", { name: "Gift" }).click()
+  await expect(carolPage).toHaveURL(new RegExp(`\\?donation=req1_${carol.uid}_0$`))
+
+  await login(page, alice)
+  await gift(page)
+  const bobPage = await signedIn(browser, bob)
+  await openOffer(bobPage)
+  await bobPage.getByRole("button", { name: "Accept" }).click()
+  await dialog(page).getByRole("button", { name: "I sent the items" }).click()
+  await expect(dialog(bobPage)).toContainText("Giver sent the items: confirmed")
+  await dialog(bobPage).getByRole("button", { name: "I received the items" }).click()
+  await expect(dialog(bobPage)).toContainText("Completed")
+
+  await carolPage.goto("/")
+  await expect(card(carolPage, "Blankets").getByRole("button", { name: "Fulfilled" })).toBeDisabled()
+  // carol's pending offer is closed as inactive for both sides
+  await carolPage.goto("/exchanges")
+  await expect(carolPage.getByRole("button", { name: /Blankets/ })).toContainText("Inactive")
+  await bobPage.goto("/exchanges")
+  await expect(bobPage.getByRole("button", { name: /Blankets.*Carol/ })).toContainText("Inactive")
 })
 
 test("gifting again shows the unfinished donation instead of a new one", async ({ page }) => {

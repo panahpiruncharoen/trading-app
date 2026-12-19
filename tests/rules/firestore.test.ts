@@ -297,6 +297,14 @@ function change(db: Firestore, fields: Record<string, unknown>, id = "req1_alice
   return updateDoc(doc(db, "donations", id), { updatedAt: serverTimestamp(), ...fields })
 }
 
+// the second confirmation, written with its request marked completed as updateDonation does
+function complete(db: Firestore, fields: Record<string, unknown>, id = "req1_alice_0") {
+  const batch = writeBatch(db)
+  batch.update(doc(db, "donations", id), { updatedAt: serverTimestamp(), status: "completed", closedAt: serverTimestamp(), ...fields })
+  batch.update(doc(db, "posts/req1"), { status: "completed", completedBy: id })
+  return batch.commit()
+}
+
 describe("donations", () => {
   beforeEach(async () => {
     await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
@@ -354,6 +362,91 @@ describe("donations", () => {
   it("can't be offered again once the last one is completed", async () => {
     await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
     await assertFails(setDoc(doc(as("alice"), "donations/req1_alice_1"), donation("alice", { attempt: 1 })))
+  })
+
+  it("can't be offered by anyone once the request is completed", async () => {
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(setDoc(doc(as("carol"), "donations/req1_carol_0"), donation("carol")))
+  })
+
+  it("can't be accepted once the request is completed, but can once it is removed", async () => {
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
+    await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
+    await assertSucceeds(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
+  })
+
+  it("marks its request completed in the same write that completes it", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    const db = as("bob")
+    const batch = writeBatch(db)
+    batch.update(doc(db, "donations/req1_alice_0"), {
+      requesterReceived: true, status: "completed", closedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    })
+    batch.update(doc(db, "posts/req1"), { status: "completed", completedBy: "req1_alice_0" })
+    await assertSucceeds(batch.commit())
+  })
+
+  it("can't be completed while its request is left open", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    const completed = { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }
+    await assertFails(change(as("bob"), completed))
+    // the giver's confirmation can't skip it either
+    await seedDonation({ status: "accepted", requesterReceived: true })
+    await assertFails(change(as("alice"), { giverSent: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(complete(as("alice"), { giverSent: true }))
+  })
+
+  it("can be completed without touching its request once that is already completed or removed", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    const completed = { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_carol_0" })
+    await assertSucceeds(change(as("bob"), completed))
+    await seedDonation({ status: "accepted", giverSent: true })
+    await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
+    await assertSucceeds(change(as("bob"), completed))
+  })
+
+  it("can't mark a request completed without completing a donation for it", async () => {
+    await seedDonation({ status: "accepted", giverSent: true })
+    // the owner, the giver and a stranger alike
+    for (const uid of ["bob", "alice", "carol"]) {
+      await assertFails(updateDoc(doc(as(uid), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
+    }
+    // a completed donation for another request doesn't count
+    await seed("posts/req2", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
+    await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
+    await assertFails(updateDoc(doc(as("bob"), "posts/req2"), { status: "completed", completedBy: "req1_alice_0" }))
+    // and a stranger can't use someone else's completed donation
+    await assertFails(updateDoc(doc(as("carol"), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
+    await assertSucceeds(updateDoc(doc(as("alice"), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
+  })
+
+  it("is closed as inactive by either side once its request is completed by another donation", async () => {
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    const inactive = { status: "inactive", closedAt: serverTimestamp() }
+    // not while the request is still open
+    await assertFails(change(as("bob"), inactive, "req1_carol_0"))
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(change(as("alice"), inactive, "req1_carol_0"))
+    await assertFails(change(as("bob"), { status: "inactive" }, "req1_carol_0"))
+    await assertSucceeds(change(as("carol"), inactive, "req1_carol_0"))
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    await assertSucceeds(change(as("bob"), inactive, "req1_carol_0"))
+  })
+
+  it("isn't closed as inactive once it was accepted", async () => {
+    await seed("donations/req1_carol_0", { ...donation("carol"), status: "accepted", createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(change(as("bob"), { status: "inactive", closedAt: serverTimestamp() }, "req1_carol_0"))
+  })
+
+  it("can't reopen a completed request", async () => {
+    await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { status: "open" }))
+    await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { completedBy: "other" }))
   })
 
   it("can only be read by the giver and the requester", async () => {
@@ -435,13 +528,13 @@ describe("donations", () => {
     await assertFails(change(as("alice"), { giverSent: true, status: "completed", closedAt: serverTimestamp() }))
     await assertSucceeds(change(as("alice"), { giverSent: true }))
     await assertFails(change(as("bob"), { requesterReceived: true }))
-    await assertSucceeds(change(as("bob"), { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(complete(as("bob"), { requesterReceived: true }))
   })
 
   it("can still be completed by both confirmations while disputed", async () => {
     await seedDonation({ status: "disputed", giverSent: true })
     await assertFails(change(as("bob"), { status: "cancelled", closedAt: serverTimestamp() }))
-    await assertSucceeds(change(as("bob"), { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+    await assertSucceeds(complete(as("bob"), { requesterReceived: true }))
   })
 })
 

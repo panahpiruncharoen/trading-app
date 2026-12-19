@@ -28,7 +28,7 @@ import {
 import { Input } from "~/components/ui/input"
 import { Label } from "~/components/ui/label"
 import { getPostType } from "~/lib/post-types"
-import { cancelDonationsBetween } from "~/lib/donations"
+import { cancelDonationsBetween, getRequestStatus, type RequestStatus } from "~/lib/donations"
 import { GiftButton } from "~/components/donations"
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
@@ -51,6 +51,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
       return {
       id: snapshot.id,
       type: post.type,
+      status: getRequestStatus(post),
       title: post.title ?? "",
       content: post.content ?? "",
       // posts made before images existed have none
@@ -162,6 +163,7 @@ type ProfilePostProps = {
   id: string,
   uid: string,
   type: unknown,
+  status: RequestStatus,
   title: string,
   timestamp: string,
   content: string,
@@ -173,7 +175,7 @@ type ProfilePostProps = {
   onCancel: () => void,
 }
 
-function ProfilePost({id, uid, type, title, timestamp, content, images, canEdit, isEditing, error, onEdit, onCancel}: ProfilePostProps) {
+function ProfilePost({id, uid, type, status, title, timestamp, content, images, canEdit, isEditing, error, onEdit, onCancel}: ProfilePostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   if (isEditing) {
@@ -245,7 +247,7 @@ function ProfilePost({id, uid, type, title, timestamp, content, images, canEdit,
       </CardContent>
       {type === "request" && !canEdit && (
         <CardFooter className="flex-col gap-2">
-          <GiftButton post={{id, uid, title}} className="w-full" />
+          <GiftButton post={{id, uid, title, status}} className="w-full" />
         </CardFooter>
       )}
     </Card>

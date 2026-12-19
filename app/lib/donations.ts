@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -14,7 +15,7 @@ import {
 import { getChatId, sendMessage } from "~/lib/chat"
 
 // keep in sync with the donations rules in firestore.rules
-export type DonationStatus = "requested" | "accepted" | "rejected" | "cancelled" | "disputed" | "completed"
+export type DonationStatus = "requested" | "accepted" | "rejected" | "cancelled" | "disputed" | "completed" | "inactive"
 export type DonationAction = "accept" | "reject" | "cancel" | "confirm"
 
 export type Donation = {
@@ -40,9 +41,10 @@ export const DonationStatusList: Record<DonationStatus, { label: string, descrip
   cancelled: { label: "Cancelled", description: "This donation was cancelled" },
   disputed: { label: "Disputed", description: "Only one side confirmed delivery; the items stay reserved until it's resolved" },
   completed: { label: "Completed", description: "Both sides confirmed delivery" },
+  inactive: { label: "Inactive", description: "The request was fulfilled by another donation before this offer was answered" },
 }
 
-const CLOSED: DonationStatus[] = ["rejected", "cancelled", "completed"]
+const CLOSED: DonationStatus[] = ["rejected", "cancelled", "completed", "inactive"]
 
 export function isClosed(status: DonationStatus) {
   return CLOSED.includes(status)
@@ -161,12 +163,26 @@ async function getGifts(db: Firestore, giverUid: string, postId: string) {
 
 type RequestPost = { id: string, uid: string, title: string }
 
+// keep in sync with posts.status in firestore.rules; posts made before status existed are open
+// a later "partial" status could let several givers donate toward one request
+export type RequestStatus = "open" | "completed"
+
+export function getRequestStatus(data: { status?: unknown } | undefined): RequestStatus {
+  return data?.status === "completed" ? "completed" : "open"
+}
+
+export const REQUEST_COMPLETED = "This request has already been fulfilled"
+
 // the donation the giver already has for this request, or a new offer when there isn't one;
-// once a donation is completed the giver can't offer again, so that one is always returned
+// a completed request takes no more offers, though the giver who completed it still sees theirs
 export async function offerDonation(db: Firestore, giverUid: string, post: RequestPost) {
   const latest = getLatest(await getGifts(db, giverUid, post.id))
   if (latest && (latest.status === "completed" || !isClosed(latest.status) || isVisible(latest))) {
     return { id: latest.id, created: false }
+  }
+  const postSnapshot = await getDoc(doc(db, "posts", post.id))
+  if (postSnapshot.exists() && getRequestStatus(postSnapshot.data()) === "completed") {
+    throw new Error(REQUEST_COMPLETED)
   }
   const attempt = latest ? latest.attempt + 1 : 0
   const id = getDonationId(post.id, giverUid, attempt)
@@ -197,7 +213,8 @@ export async function offerDonation(db: Firestore, giverUid: string, post: Reque
   return { id, created: true }
 }
 
-// read and written in one transaction, so the second delivery confirmation always sees the first
+// read and written in one transaction, so the second delivery confirmation always sees the first,
+// and completing a donation marks its request completed in the same write
 export async function updateDonation(db: Firestore, uid: string, id: string, action: DonationAction, { silent = false } = {}) {
   const ref = doc(db, "donations", id)
   const { donation, transition } = await runTransaction(db, async (transaction) => {
@@ -206,18 +223,49 @@ export async function updateDonation(db: Firestore, uid: string, id: string, act
     const donation = fromSnapshot(snapshot)
     const transition = getTransition(donation, uid, action)
     if (!transition) throw new Error("This donation has changed, so that is no longer possible")
+    const postRef = doc(db, "posts", donation.postId)
+    // the request may have been removed since the offer was made
+    const post = action === "accept" || transition.status === "completed" ? await transaction.get(postRef) : null
+    const requestStatus = post?.exists() ? getRequestStatus(post.data()) : null
+    if (action === "accept" && requestStatus === "completed") {
+      throw new Error("This donation's request has already been fulfilled by someone else")
+    }
     const { message, ...fields } = transition
     transaction.update(ref, {
       ...fields,
       updatedAt: serverTimestamp(),
       ...(isClosed(fields.status) ? { closedAt: serverTimestamp() } : {}),
     })
+    if (transition.status === "completed" && requestStatus === "open") {
+      transaction.update(postRef, { status: "completed", completedBy: id })
+    }
     return { donation, transition }
   })
   if (!silent) {
     await notify(db, uid, partnerOf(donation, uid), transition.message)
   }
   return transition.status
+}
+
+// offers still waiting for an answer when their request was completed by another donation
+// are closed as inactive by whichever side sees them first; the other giver can't be reached
+// from the completing transaction, so this happens when either side's donation list loads
+export async function closeInactiveOffers(db: Firestore, donations: Donation[]) {
+  const pending = donations.filter((donation) => donation.status === "requested")
+  const postIds = [...new Set(pending.map((donation) => donation.postId))]
+  const posts = await Promise.all(postIds.map((postId) => getDoc(doc(db, "posts", postId))))
+  const completed = new Set(posts
+    .filter((post) => post.exists() && getRequestStatus(post.data()) === "completed")
+    .map((post) => post.id))
+  const stale = pending.filter((donation) => completed.has(donation.postId))
+  await Promise.all(stale.map((donation) => runTransaction(db, async (transaction) => {
+    const ref = doc(db, "donations", donation.id)
+    const snapshot = await transaction.get(ref)
+    // the requester may have answered it meanwhile
+    if (!snapshot.exists() || snapshot.data().status !== "requested") return
+    transaction.update(ref, { status: "inactive", updatedAt: serverTimestamp(), closedAt: serverTimestamp() })
+  }).catch((error) => console.error(`donations/${donation.id} not closed as inactive:`, error))))
+  return stale.map((donation) => donation.id)
 }
 
 // every donation the user gives or receives, kept up to date

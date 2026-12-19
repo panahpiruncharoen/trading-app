@@ -34,8 +34,8 @@ beforeEach(() => {
 it("hides your own posts and adds each author's name and the image urls", async () => {
   vi.mocked(getDocs).mockResolvedValue(posts("alice", "me", "bob") as never)
   expect(await clientLoader()).toEqual([
-    { uid: "alice", title: "post 0", images: ["url:images/alice/posts/0/0"], username: "Alice Smith" },
-    { uid: "bob", title: "post 2", images: ["url:images/bob/posts/2/0"], username: "Bob" },
+    { uid: "alice", status: "open", title: "post 0", images: ["url:images/alice/posts/0/0"], username: "Alice Smith" },
+    { uid: "bob", status: "open", title: "post 2", images: ["url:images/bob/posts/2/0"], username: "Bob" },
   ])
 })
 

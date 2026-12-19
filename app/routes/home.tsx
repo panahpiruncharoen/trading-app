@@ -21,6 +21,7 @@ import {
 } from "~/components/ui/card"
 import { getPostType } from "~/lib/post-types"
 import { GiftButton } from "~/components/donations"
+import { getRequestStatus, type RequestStatus } from "~/lib/donations"
 
 
 export function meta({}: Route.MetaArgs) {
@@ -55,6 +56,7 @@ export async function clientLoader() {
       id: post.id,
       uid: data.uid as string,
       type: data.type as string | undefined,
+      status: getRequestStatus(data),
       title: data.title as string,
       content: data.content as string,
       timestamp: data.timestamp as Timestamp,
@@ -69,13 +71,14 @@ type PostProps = {
   uid: string
   username: string
   type?: string
+  status: RequestStatus
   title: string
   timestamp: string
   content: string
   images: string[]
 }
 
-function Post({id, uid, username, type, title, timestamp, content, images}: PostProps) {
+function Post({id, uid, username, type, status, title, timestamp, content, images}: PostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   return(
@@ -108,7 +111,7 @@ function Post({id, uid, username, type, title, timestamp, content, images}: Post
       </CardContent>
       <CardFooter className="flex-col gap-2">
         {type === "request" ? (
-          <GiftButton post={{id, uid, title}} className="w-full" />
+          <GiftButton post={{id, uid, title, status}} className="w-full" />
         ) : (
           <Button type="submit" className="w-full">
             {postType?.accept ?? "Accept"}
@@ -156,7 +159,7 @@ export default function Home({loaderData}: Route.ComponentProps) {
       </div>
       <div className="w-full flex flex-col gap-4 items-center justify-center">
         {loaderData.map((post)=>{
-          return <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
+          return <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} status={post.status} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
         })}
       </div>
     </>

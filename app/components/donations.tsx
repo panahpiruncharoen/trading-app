@@ -10,7 +10,10 @@ import {
   getAllowedActions,
   isClosed,
   isVisible,
+  closeInactiveOffers,
   offerDonation,
+  REQUEST_COMPLETED,
+  type RequestStatus,
   partnerOf,
   subscribeDonations,
   updateDonation,
@@ -79,6 +82,7 @@ const statusStyles: Record<DonationStatus, string> = {
   cancelled: "bg-muted text-muted-foreground line-through",
   disputed: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
   completed: "bg-emerald-600/15 text-emerald-700 dark:text-emerald-400",
+  inactive: "bg-muted text-muted-foreground",
 }
 
 export function DonationStatusBadge({ status }: { status: DonationStatus }) {
@@ -229,7 +233,7 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
 }
 
 type GiftButtonProps = {
-  post: { id: string, uid: string, title: string }
+  post: { id: string, uid: string, title: string, status: RequestStatus }
   className?: string
 }
 
@@ -259,13 +263,18 @@ export function GiftButton({ post, className }: GiftButtonProps) {
       }
     } catch (error) {
       console.error(error)
-      setError("Could not send your offer. The request may have been removed, or one of you has blocked the other")
+      setError(error instanceof Error && error.message === REQUEST_COMPLETED
+        ? error.message
+        : "Could not send your offer. The request may have been removed or fulfilled, or one of you has blocked the other")
     } finally {
       setPending(false)
     }
   }
 
   if (user?.uid === post.uid) return null
+  if (post.status === "completed") {
+    return <Button type="button" className={className} disabled>Fulfilled</Button>
+  }
   return (
     <>
       <Button type="button" className={className} disabled={pending} onClick={gift}>
@@ -293,6 +302,16 @@ export function DonationList({ uid, partnerUid, onOpen, empty = null }: Donation
   const visible = donations.filter((donation) =>
     isVisible(donation) && (!partnerUid || partnerOf(donation, uid) === partnerUid))
   const partners = [...new Set(visible.map((donation) => partnerOf(donation, uid)))].join(",")
+  // pending offers are checked when they appear, and again whenever one of the user's
+  // donations completes, as that may have fulfilled their request
+  const pending = donations.filter((donation) => donation.status === "requested")
+  const checkKey = donations
+    .filter((donation) => donation.status === "requested" || donation.status === "completed")
+    .map((donation) => `${donation.id}:${donation.status}`).join(",")
+
+  useEffect(() => {
+    if (pending.length > 0) closeInactiveOffers(db, pending)
+  }, [checkKey])
 
   useEffect(() => {
     const missing = partners.split(",").filter((partner) => partner && !(partner in names))
@@ -312,7 +331,8 @@ export function DonationList({ uid, partnerUid, onOpen, empty = null }: Donation
             key={donation.id}
             type="button"
             onClick={() => onOpen(donation.id)}
-            className="flex items-center justify-between gap-3 rounded-lg p-2 text-left hover:bg-muted"
+            className={cn("flex items-center justify-between gap-3 rounded-lg p-2 text-left hover:bg-muted",
+              donation.status === "inactive" && "opacity-60")}
           >
             <span className="min-w-0">
               <span className="block truncate font-medium">{donation.postTitle}</span>
