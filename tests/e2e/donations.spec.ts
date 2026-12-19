@@ -19,6 +19,8 @@ async function signedIn(browser: Browser, user: TestUser) {
 }
 
 const dialog = (page: Page) => page.getByRole("dialog")
+// one step of the tracker in the donation dialog, whose data-state says how far it got
+const step = (page: Page, key: string) => dialog(page).locator(`[data-step=${key}]`)
 
 // alice gifts bob's request from the home page, which takes her to their chat
 async function gift(page: Page) {
@@ -50,15 +52,21 @@ test("a gift goes from offer to completed, with both sides confirming", async ({
   // alice's open dialog follows along without reloading
   await expect(dialog(page)).toContainText("Accepted")
 
+  // bob can't confirm receiving items alice hasn't marked as sent
+  await expect(step(bobPage, "sent")).toHaveAttribute("data-state", "current")
+  await expect(dialog(bobPage).getByRole("button", { name: "I received the items" })).toHaveCount(0)
+
   await dialog(page).getByRole("button", { name: "I sent the items" }).click()
-  await expect(dialog(page)).toContainText("You sent the items: confirmed")
+  await expect(step(page, "sent")).toHaveAttribute("data-state", "done")
   await expect(dialog(page)).toContainText("Accepted")
-  await expect(dialog(bobPage)).toContainText("Giver sent the items: confirmed")
+  await expect(step(bobPage, "sent")).toHaveAttribute("data-state", "done")
+  await expect(step(bobPage, "received")).toHaveAttribute("data-state", "current")
 
   await dialog(bobPage).getByRole("button", { name: "I received the items" }).click()
   await expect(dialog(bobPage)).toContainText("Completed")
   await expect(dialog(page)).toContainText("Completed")
-  await expect(dialog(page)).toContainText("Requester received them: confirmed")
+  await expect(step(page, "received")).toHaveAttribute("data-state", "done")
+  await expect(step(page, "completed")).toHaveAttribute("data-state", "done")
 })
 
 test("a completed request takes no more offers from anyone", async ({ page, browser }) => {
@@ -74,7 +82,7 @@ test("a completed request takes no more offers from anyone", async ({ page, brow
   await openOffer(bobPage)
   await bobPage.getByRole("button", { name: "Accept" }).click()
   await dialog(page).getByRole("button", { name: "I sent the items" }).click()
-  await expect(dialog(bobPage)).toContainText("Giver sent the items: confirmed")
+  await expect(step(bobPage, "sent")).toHaveAttribute("data-state", "done")
   await dialog(bobPage).getByRole("button", { name: "I received the items" }).click()
   await expect(dialog(bobPage)).toContainText("Completed")
 

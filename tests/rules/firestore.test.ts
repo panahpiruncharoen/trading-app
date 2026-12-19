@@ -518,6 +518,12 @@ describe("donations", () => {
     await assertFails(change(as("alice"), { giverSent: false }))
   })
 
+  it("lets the requester confirm receipt only after the giver marked the items as sent", async () => {
+    await seedDonation({ status: "accepted" })
+    await assertFails(change(as("bob"), { requesterReceived: true }))
+    await assertFails(change(as("bob"), { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }))
+  })
+
   it("can't be confirmed before it is accepted", async () => {
     await seedDonation()
     await assertFails(change(as("alice"), { giverSent: true }))
