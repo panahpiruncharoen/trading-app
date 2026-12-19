@@ -38,12 +38,15 @@ describe("getTransition", () => {
     expect(getTransition(donation({ status: "accepted" }), "requester", "accept")).toBeNull()
   })
 
-  it("lets either side cancel an open donation, but nobody else", () => {
-    for (const status of ["requested", "accepted"] as const) {
-      expect(getTransition(donation({ status }), "giver", "cancel")?.status).toBe("cancelled")
-      expect(getTransition(donation({ status }), "requester", "cancel")?.status).toBe("cancelled")
-    }
+  it("lets either side cancel an offer, but nobody else", () => {
+    expect(getTransition(donation(), "giver", "cancel")?.status).toBe("cancelled")
+    expect(getTransition(donation(), "requester", "cancel")?.status).toBe("cancelled")
     expect(getTransition(donation(), "stranger", "cancel")).toBeNull()
+  })
+
+  it("lets only the giver cancel an accepted donation, as the items may already be on their way", () => {
+    expect(getTransition(donation({ status: "accepted" }), "giver", "cancel")?.status).toBe("cancelled")
+    expect(getTransition(donation({ status: "accepted" }), "requester", "cancel")).toBeNull()
   })
 
   it.each(["rejected", "cancelled", "completed", "disputed"] as const)("can't cancel a %s donation", (status) => {
@@ -65,7 +68,7 @@ describe("getTransition", () => {
   it("lets the requester confirm receipt only after the giver marked the items as sent", () => {
     expect(getTransition(donation({ status: "accepted" }), "requester", "confirm")).toBeNull()
     expect(getTransition(donation({ status: "disputed" }), "requester", "confirm")).toBeNull()
-    expect(getAllowedActions(donation({ status: "accepted" }), "requester")).toEqual(["cancel"])
+    expect(getAllowedActions(donation({ status: "accepted" }), "requester")).toEqual([])
     expect(getAllowedActions(donation({ status: "accepted", giverSent: true }), "requester")).toEqual(["confirm", "cancel"])
   })
 

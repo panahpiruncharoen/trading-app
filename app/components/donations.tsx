@@ -267,6 +267,12 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
                 Completed on {donation.closedAt.toLocaleDateString("en-GB")}. It leaves your active donations after 3 days.
               </p>
             )}
+            {!isGiver && donation.status === "accepted" && !donation.giverSent && (
+              <p className="text-xs text-muted-foreground">
+                {partnerName ?? "The giver"} may already have sent the items, so only they can cancel now.
+                Once they mark the items as sent, you can report a problem if they don't arrive.
+              </p>
+            )}
             {confirmingCancel && (
               <div className="flex flex-col gap-2 rounded-lg border border-destructive/30 p-3">
                 <p>

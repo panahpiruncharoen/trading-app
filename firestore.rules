@@ -224,8 +224,11 @@ service cloud.firestore {
                   && getAfter(postPath()).data.get('status', 'open') == 'reserved'
                   && getAfter(postPath()).data.reservedBy == donationId)))))
         // either side can cancel an open donation; once someone has confirmed delivery
-        // it becomes disputed instead, keeping the items reserved until it is resolved
-        || ((isGiver() || isRequester()) && resource.data.status in ['requested', 'accepted']
+        // it becomes disputed instead, keeping the items reserved until it is resolved;
+        // after accepting, the requester can't cancel until the giver confirms sending, as the
+        // items may already be on their way, see getTransition in app/lib/donations.ts
+        || ((isGiver() || (isRequester() && (resource.data.status == 'requested' || resource.data.giverSent)))
+          && resource.data.status in ['requested', 'accepted']
           && changes(['status','updatedAt','closedAt'])
           && (resource.data.giverSent || resource.data.requesterReceived
             ? request.resource.data.status == 'disputed' && request.resource.data.closedAt == null
