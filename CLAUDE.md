@@ -115,7 +115,7 @@ Fields:
 
 Path: /donations/{postId}_{giverUid}_{attempt}
 
-A gift offered for a request post (see app/lib/donations.ts). A new attempt can only be created once the previous one is rejected or cancelled, so a giver never has two open donations for the same request. Once any donation for a request is completed, the post is marked completed and takes no more offers from anyone. Documents are never deleted; they are the transaction history.
+A gift offered for a request post (see app/lib/donations.ts). A new attempt can only be created once the previous one is rejected or cancelled, so a giver never has two open donations for the same request. Once any donation for a request is completed, the post is marked completed in the same write and takes no more offers from anyone; the rules reject completing a donation that leaves its request open. Documents are never deleted; they are the transaction history.
 
 Status flow: requested → accepted | rejected | cancelled | inactive; accepted → cancelled (or disputed once either side has confirmed) → completed when both confirmations are true. An offer still requested when its request post is completed by another donation is closed as inactive by whichever side's donation list sees it first (closeInactiveOffers). Closed donations (rejected, cancelled, completed, inactive) leave the active list 3 days after closedAt.
 

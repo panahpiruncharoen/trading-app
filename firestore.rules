@@ -136,10 +136,17 @@ service cloud.firestore {
         return request.resource.data.status == status
           && request.resource.data.closedAt == request.time;
       }
+      // completing a donation must leave its request completed too, normally by marking it in
+      // the same write, so a modified client can't complete one and keep collecting offers;
+      // a request that was removed has nothing left to close
+      function closesRequest() {
+        let post = /databases/$(database)/documents/posts/$(resource.data.postId);
+        return !existsAfter(post) || getAfter(post).data.get('status', 'open') == 'completed';
+      }
       // the donation is completed by whichever confirmation comes second
       function afterConfirming() {
         return request.resource.data.giverSent && request.resource.data.requesterReceived
-          ? closesWith('completed')
+          ? closesWith('completed') && closesRequest()
           : request.resource.data.status == resource.data.status
             && request.resource.data.closedAt == null;
       }
