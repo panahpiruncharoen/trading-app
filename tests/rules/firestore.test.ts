@@ -55,7 +55,7 @@ async function seed(path: string, data: Record<string, unknown>) {
 }
 
 function post(uid: string, overrides: Record<string, unknown> = {}) {
-  return { uid, type: "donation", title: "Rice", content: "2 bags of rice", images: [], timestamp: serverTimestamp(), ...overrides }
+  return { uid, type: "donation", title: "Rice", content: "2 bags of rice", mediaPaths: [], mediaTypes: [], timestamp: serverTimestamp(), ...overrides }
 }
 
 function profile(uid: string, overrides: Record<string, unknown> = {}) {
@@ -119,18 +119,36 @@ describe("posts", () => {
     await assertSucceeds(setDoc(doc(db, "posts/p1"), post("alice", { title: "a".repeat(200), content: "a".repeat(5000) })))
   })
 
-  it("only accepts up to 5 images stored under the post, in index order", async () => {
+  it("only accepts up to 5 files stored under the post, in index order", async () => {
     const db = as("alice")
-    const paths = [0, 1, 2, 3, 4, 5].map((i) => `images/alice/posts/p1/${i}`)
-    await assertSucceeds(setDoc(doc(db, "posts/p1"), post("alice", { images: paths.slice(0, 5) })))
-    await assertFails(setDoc(doc(db, "posts/p2"), post("alice", { images: paths.slice(0, 5) })))
-    await assertFails(setDoc(doc(db, "posts/p3"), post("alice", { images: ["images/alice/posts/p3/1"] })))
-    await assertFails(setDoc(doc(db, "posts/p4"), post("alice", { images: ["images/bob/posts/p4/0"] })))
-    await assertFails(setDoc(doc(db, "posts/p1"), post("alice", { images: paths })))
+    const paths = [0, 1, 2, 3, 4, 5].map((i) => `posts/alice/p1/${i}`)
+    const media = (mediaPaths: string[]) => ({ mediaPaths, mediaTypes: mediaPaths.map(() => "image") })
+    await assertSucceeds(setDoc(doc(db, "posts/p1"), post("alice", media(paths.slice(0, 5)))))
+    await assertFails(setDoc(doc(db, "posts/p2"), post("alice", media(paths.slice(0, 5)))))
+    await assertFails(setDoc(doc(db, "posts/p3"), post("alice", media(["posts/alice/p3/1"]))))
+    await assertFails(setDoc(doc(db, "posts/p4"), post("alice", media(["posts/bob/p4/0"]))))
+    await assertFails(setDoc(doc(db, "posts/p1"), post("alice", media(paths))))
+  })
+
+  it("accepts a photo or video type for each of its files", async () => {
+    const db = as("alice")
+    const paths = (postId: string, n: number) => Array.from({ length: n }, (_, i) => `posts/alice/${postId}/${i}`)
+    await assertSucceeds(setDoc(doc(db, "posts/p1"), post("alice", { mediaPaths: paths("p1", 2), mediaTypes: ["image", "video"] })))
+    await assertFails(setDoc(doc(db, "posts/p2"), post("alice", { mediaPaths: paths("p2", 2), mediaTypes: ["image"] })))
+    await assertFails(setDoc(doc(db, "posts/p3"), post("alice", { mediaPaths: paths("p3", 1), mediaTypes: ["pdf"] })))
+    await assertFails(setDoc(doc(db, "posts/p4"), post("alice", { mediaTypes: "video" })))
+  })
+
+  it("needs both mediaPaths and mediaTypes", async () => {
+    const db = as("alice")
+    const { mediaPaths, ...noPaths } = post("alice")
+    const { mediaTypes, ...noTypes } = post("alice")
+    await assertFails(setDoc(doc(db, "posts/p1"), noPaths))
+    await assertFails(setDoc(doc(db, "posts/p2"), noTypes))
   })
 
   it("can have only its title and content edited, only by its author", async () => {
-    await seed("posts/p1", { uid: "alice", type: "donation", title: "Rice", content: "rice", images: [] })
+    await seed("posts/p1", { uid: "alice", type: "donation", title: "Rice", content: "rice", mediaPaths: [], mediaTypes: [] })
     await assertSucceeds(updateDoc(doc(as("alice"), "posts/p1"), { title: "Beans", content: "beans" }))
     await assertFails(updateDoc(doc(as("alice"), "posts/p1"), { type: "request" }))
     await assertFails(updateDoc(doc(as("alice"), "posts/p1"), { title: "" }))
@@ -265,7 +283,7 @@ describe("chats", () => {
 
   it("rejects media at another path, of another type, or without its type", async () => {
     await assertFails(sendMessage(as("alice"), "alice", "bob", { mediaPath: "chats/alice/bob/other", mediaType: "image" }))
-    await assertFails(sendMessage(as("alice"), "alice", "bob", { mediaPath: "images/alice/posts/p1/0", mediaType: "image" }))
+    await assertFails(sendMessage(as("alice"), "alice", "bob", { mediaPath: "posts/alice/p1/0", mediaType: "image" }))
     const db = as("alice")
     const message = doc(collection(db, "chats"))
     for (const media of [{ mediaPath: `chats/alice/bob/${message.id}`, mediaType: "pdf" }, { mediaPath: `chats/alice/bob/${message.id}` }, { mediaType: "image", content: "" }]) {
@@ -344,7 +362,7 @@ function complete(db: Firestore, fields: Record<string, unknown>, id = "req1_ali
 
 describe("donations", () => {
   beforeEach(async () => {
-    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [] })
   })
 
   it("can be offered for someone else's request", async () => {
@@ -402,20 +420,20 @@ describe("donations", () => {
   })
 
   it("can't be offered by anyone once the request is completed", async () => {
-    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "completed", completedBy: "req1_alice_0" })
     await assertFails(setDoc(doc(as("carol"), "donations/req1_carol_0"), donation("carol")))
   })
 
   it("can't be accepted once the request is completed, but can once it is removed", async () => {
     await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
-    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "completed", completedBy: "req1_alice_0" })
     await assertFails(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
     await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
     await assertSucceeds(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
   })
 
   // the request as it is once bob accepted alice's gift
-  const reserved = { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "reserved", reservedBy: "req1_alice_0" }
+  const reserved = { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "reserved", reservedBy: "req1_alice_0" }
 
   it("reserves its request in the same write that accepts it", async () => {
     await seedDonation()
@@ -499,7 +517,7 @@ describe("donations", () => {
   it("can be completed without touching its request once that is already completed or removed", async () => {
     await seedDonation({ status: "accepted", giverSent: true })
     const completed = { requesterReceived: true, status: "completed", closedAt: serverTimestamp() }
-    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_carol_0" })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "completed", completedBy: "req1_carol_0" })
     await assertSucceeds(change(as("bob"), completed))
     await seedDonation({ status: "accepted", giverSent: true })
     await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
@@ -513,7 +531,7 @@ describe("donations", () => {
       await assertFails(updateDoc(doc(as(uid), "posts/req1"), { status: "completed", completedBy: "req1_alice_0" }))
     }
     // a completed donation for another request doesn't count
-    await seed("posts/req2", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [] })
+    await seed("posts/req2", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [] })
     await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
     await assertFails(updateDoc(doc(as("bob"), "posts/req2"), { status: "completed", completedBy: "req1_alice_0" }))
     // and a stranger can't use someone else's completed donation
@@ -526,7 +544,7 @@ describe("donations", () => {
     const inactive = { status: "inactive", closedAt: serverTimestamp() }
     // not while the request is still open
     await assertFails(change(as("bob"), inactive, "req1_carol_0"))
-    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "completed", completedBy: "req1_alice_0" })
     await assertFails(change(as("alice"), inactive, "req1_carol_0"))
     await assertFails(change(as("bob"), { status: "inactive" }, "req1_carol_0"))
     await assertSucceeds(change(as("carol"), inactive, "req1_carol_0"))
@@ -536,13 +554,13 @@ describe("donations", () => {
 
   it("isn't closed as inactive once it was accepted", async () => {
     await seed("donations/req1_carol_0", { ...donation("carol"), status: "accepted", createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
-    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "completed", completedBy: "req1_alice_0" })
     await assertFails(change(as("bob"), { status: "inactive", closedAt: serverTimestamp() }, "req1_carol_0"))
   })
 
   it("can't reopen a completed request", async () => {
     await seedDonation({ status: "completed", giverSent: true, requesterReceived: true, closedAt: Timestamp.now() })
-    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", images: [], status: "completed", completedBy: "req1_alice_0" })
+    await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "completed", completedBy: "req1_alice_0" })
     await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { status: "open" }))
     await assertFails(updateDoc(doc(as("bob"), "posts/req1"), { completedBy: "other" }))
   })

@@ -9,7 +9,9 @@ const auth = vi.hoisted(() => ({
 }))
 
 vi.mock("~/lib/firebase", () => ({ auth, db: {} }))
-vi.mock("~/lib/images", () => ({ getImageUrls: async (paths: string[] = []) => paths.map((path) => `url:${path}`) }))
+vi.mock("~/lib/images", () => ({
+  getPostMedia: async (paths: string[] = [], types: string[] = []) => paths.map((path, i) => ({ url: `url:${path}`, type: types[i] ?? "image" })),
+}))
 vi.mock("firebase/auth", () => ({ updateProfile: vi.fn() }))
 vi.mock("firebase/firestore", () => ({
   collection: vi.fn(),
@@ -99,13 +101,13 @@ describe("profile clientLoader", () => {
   it("lists posts newest first, with their image urls and defaults for old posts", async () => {
     vi.mocked(getDocs).mockResolvedValue({ docs: [
       { id: "old", data: () => ({ type: "donation", title: "Old", content: "old", timestamp: timestamp(1000) }) },
-      { id: "new", data: () => ({ type: "request", status: "completed", title: "New", content: "new", images: ["a/0"], timestamp: timestamp(2000) }) },
+      { id: "new", data: () => ({ type: "request", status: "completed", title: "New", content: "new", mediaPaths: ["a/0", "a/1"], mediaTypes: ["image", "video"], timestamp: timestamp(2000) }) },
       { id: "pending", data: () => ({}) },
     ] } as never)
     const { posts } = await load() as { posts: { id: string }[] }
     expect(posts.map((post) => post.id)).toEqual(["new", "old", "pending"])
-    expect(posts[0]).toMatchObject({ images: ["url:a/0"], status: "completed" })
-    expect(posts[2]).toEqual({ id: "pending", type: undefined, status: "open", title: "", content: "", images: [], timestamp: "" })
+    expect(posts[0]).toMatchObject({ media: [{ url: "url:a/0", type: "image" }, { url: "url:a/1", type: "video" }], status: "completed" })
+    expect(posts[2]).toEqual({ id: "pending", type: undefined, status: "open", title: "", content: "", media: [], timestamp: "" })
   })
 })
 

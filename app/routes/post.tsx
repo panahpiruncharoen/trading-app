@@ -1,6 +1,6 @@
 import type { Route } from "./+types/post";
 import { NavLink } from "react-router";
-import { redirect, Form, useNavigation } from "react-router";
+import { redirect, Form, useNavigation, useSubmit } from "react-router";
 import { useEffect, useRef, useState } from "react";
 import { auth, db, storage } from "~/lib/firebase"
 import { collection, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
@@ -26,10 +26,22 @@ import {
   SelectValue,
 } from "~/components/ui/select"
 import { getPostType, PostTypeList } from "~/lib/post-types"
+import { compressVideo, mediaTypeOf } from "~/lib/media"
 
+// photos and videos share the same 5 slots
 // keep in sync with storage.rules and firestore.rules
-const MAX_IMAGES = 5
+const MAX_FILES = 5
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024
+// videos are compressed in the browser first, see compressVideo in app/lib/media.ts
+const MAX_VIDEO_SIZE = 20 * 1024 * 1024
+const TOO_MANY = `You can attach at most ${MAX_FILES} photos and videos`
+
+function fileProblem(file: File) {
+  const type = mediaTypeOf(file.type)
+  if (type === "image" && file.size < MAX_IMAGE_SIZE) return null
+  if (type === "video" && file.size < MAX_VIDEO_SIZE) return null
+  return "Photos must be under 5 MB and videos under 20 MB"
+}
 
 export async function clientLoader() {
   await auth.authStateReady()
@@ -55,12 +67,13 @@ export async function clientAction({
     return "Please fill in all fields"
   }
   // an empty file input still sends one nameless file
-  const files = formData.getAll("images").filter((file): file is File => file instanceof File && file.size > 0)
-  if (files.length > MAX_IMAGES) {
-    return `You can attach at most ${MAX_IMAGES} images`
+  const files = formData.getAll("media").filter((file): file is File => file instanceof File && file.size > 0)
+  if (files.length > MAX_FILES) {
+    return TOO_MANY
   }
-  if (files.some((file) => !file.type.startsWith("image/") || file.size >= MAX_IMAGE_SIZE)) {
-    return "Images must be image files under 5 MB"
+  const problem = files.map(fileProblem).find(Boolean)
+  if (problem) {
+    return problem
   }
   // the id is picked once per form, so a request sent twice targets the same post
   const postId = String(formData.get("postId") ?? "")
@@ -68,8 +81,10 @@ export async function clientAction({
     return "Could not create your post, please try again"
   }
   const post = doc(db, "posts", postId)
-  // files are named by index, so storage.rules can cap a post at 5 images
-  const images = files.map((_, i) => `images/${user.uid}/posts/${post.id}/${i}`)
+  // files are named by index, so storage.rules can cap a post at 5; videos live in the same slots,
+  // and mediaTypes says which slot holds which
+  const mediaPaths = files.map((_, i) => `posts/${user.uid}/${post.id}/${i}`)
+  const mediaTypes = files.map((file) => mediaTypeOf(file.type)!)
   // a post that already exists means this request was a repeat of one that succeeded
   async function alreadyPosted() {
     const existing = await getDoc(post).catch(() => null)
@@ -78,8 +93,8 @@ export async function clientAction({
   if (await alreadyPosted()) {
     return redirect("/profile")
   }
-  // the rules only allow creating images and posts, never overwriting them, so a repeat can't make a second copy
-  const uploads = await Promise.allSettled(files.map((file, i) => uploadBytes(ref(storage, images[i]), file, { contentType: file.type })))
+  // the rules only allow creating files and posts, never overwriting them, so a repeat can't make a second copy
+  const uploads = await Promise.allSettled(files.map((file, i) => uploadBytes(ref(storage, mediaPaths[i]), file, { contentType: file.type })))
   try {
     const failed = uploads.find((upload) => upload.status === "rejected")
     if (failed) {
@@ -90,7 +105,8 @@ export async function clientAction({
       type,
       title,
       content,
-      images,
+      mediaPaths,
+      mediaTypes,
       timestamp: serverTimestamp(),
     })
   } catch (error) {
@@ -98,9 +114,9 @@ export async function clientAction({
     if (await alreadyPosted()) {
       return redirect("/profile")
     }
-    // don't leave images behind for a post that was never made, but only ones this request uploaded,
+    // don't leave files behind for a post that was never made, but only ones this request uploaded,
     // as the others may belong to a repeat of this request that is still running
-    await Promise.allSettled(images
+    await Promise.allSettled(mediaPaths
       .filter((_, i) => uploads[i].status === "fulfilled")
       .map((path) => deleteObject(ref(storage, path))))
     return "Could not create your post, please try again"
@@ -116,41 +132,118 @@ export function meta({}: Route.MetaArgs) {
   ];
 }
 
+// a photo or video picked for the post; videos are compressed first, which takes as long as the video lasts
+type Attachment = { key: number, file: File, url: string } | { key: number, compressing: number }
+
+function useAttachments() {
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const nextKey = useRef(0)
+  const aborts = useRef(new Map<number, AbortController>())
+  const current = useRef(attachments)
+  current.current = attachments
+  // object urls hold the file in memory until revoked
+  useEffect(() => () => {
+    aborts.current.forEach((controller) => controller.abort())
+    current.current.forEach((attachment) => "url" in attachment && URL.revokeObjectURL(attachment.url))
+  }, [])
+
+  function replace(key: number, next: Attachment | null) {
+    setAttachments((list) => next ? list.map((item) => item.key === key ? next : item) : list.filter((item) => item.key !== key))
+  }
+
+  async function compress(key: number, file: File) {
+    const controller = new AbortController()
+    aborts.current.set(key, controller)
+    try {
+      const compressed = await compressVideo(file, (done) => {
+        if (!controller.signal.aborted) replace(key, { key, compressing: done })
+      }, controller.signal)
+      if (controller.signal.aborted) return
+      if (fileProblem(compressed)) throw new Error("This video is too large. Try a shorter one")
+      replace(key, { key, file: compressed, url: URL.createObjectURL(compressed) })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      replace(key, null)
+      setError(error instanceof Error ? error.message : "This video can't be attached")
+    } finally {
+      aborts.current.delete(key)
+    }
+  }
+
+  function add(picked: File[]) {
+    setError(null)
+    const room = MAX_FILES - attachments.length
+    if (picked.length > room) setError(TOO_MANY)
+    const added: Attachment[] = []
+    for (const file of picked.slice(0, Math.max(0, room))) {
+      const key = nextKey.current++
+      const type = mediaTypeOf(file.type)
+      if (type === "video") {
+        added.push({ key, compressing: 0 })
+        compress(key, file)
+      } else if (type === "image" && !fileProblem(file)) {
+        added.push({ key, file, url: URL.createObjectURL(file) })
+      } else {
+        // still added, so the post explains the problem when it is sent
+        added.push({ key, file, url: "" })
+      }
+    }
+    setAttachments((list) => [...list, ...added])
+  }
+
+  function remove(key: number) {
+    aborts.current.get(key)?.abort()
+    const attachment = attachments.find((item) => item.key === key)
+    if (attachment && "url" in attachment && attachment.url) URL.revokeObjectURL(attachment.url)
+    replace(key, null)
+    setError(null)
+  }
+
+  return { attachments, error, add, remove }
+}
+
+function AttachmentPreview({ attachment }: { attachment: Attachment }) {
+  if ("compressing" in attachment) {
+    return (
+      <div className="flex size-20 items-center justify-center rounded-lg border text-center text-xs text-muted-foreground">
+        Compressing... {Math.round(attachment.compressing * 100)}%
+      </div>
+    )
+  }
+  if (!attachment.url) {
+    return <div className="flex size-20 items-center justify-center overflow-hidden rounded-lg border p-1 text-center text-xs break-all">{attachment.file.name}</div>
+  }
+  return mediaTypeOf(attachment.file.type) === "video"
+    ? <video src={attachment.url} muted playsInline aria-label="Video to attach" className="size-20 rounded-lg border bg-black object-cover" />
+    : <img src={attachment.url} alt="" className="size-20 rounded-lg border object-cover" />
+}
+
 export default function Post({ actionData }: Route.ComponentProps) {
   // stays the same across retries, and a new one comes with the next visit to this page
   const [postId] = useState(() => doc(collection(db, "posts")).id)
   // stays disabled until the action has finished, so the post can't be sent twice
   const posting = useNavigation().state !== "idle"
-  const imagesInput = useRef<HTMLInputElement>(null)
-  const [files, setFiles] = useState<File[]>([])
-  const [previews, setPreviews] = useState<string[]>([])
-  useEffect(() => {
-    const urls = files.map((file) => URL.createObjectURL(file))
-    setPreviews(urls)
-    // object urls hold the file in memory until revoked
-    return () => urls.forEach((url) => URL.revokeObjectURL(url))
-  }, [files])
+  const submit = useSubmit()
+  const { attachments, error: attachmentError, add, remove } = useAttachments()
+  const compressing = attachments.some((attachment) => "compressing" in attachment)
 
-  // the input only holds its latest pick, so its files are replaced with every image chosen so far
-  function updateFiles(next: File[]) {
-    const input = imagesInput.current!
-    const transfer = new DataTransfer()
-    next.forEach((file) => transfer.items.add(file))
-    input.files = transfer.files
-    setFiles(next)
+  function onFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    add(Array.from(input.files ?? []))
+    // so the same file can be picked again after removing it
+    input.value = ""
   }
 
-  function onImagesChange(event: React.ChangeEvent<HTMLInputElement>) {
-    const input = event.currentTarget
-    const picked = Array.from(input.files ?? [])
-    const next = [...files, ...picked]
-    input.setCustomValidity("")
-    if (next.length > MAX_IMAGES) {
-      input.setCustomValidity(`You can attach at most ${MAX_IMAGES} images`)
-      input.reportValidity()
-      input.setCustomValidity("")
+  // the picked files are sent from state, as videos are swapped for their compressed copies
+  function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (posting || compressing) return
+    const formData = new FormData(event.currentTarget)
+    for (const attachment of attachments) {
+      if ("file" in attachment) formData.append("media", attachment.file)
     }
-    updateFiles(next.slice(0, MAX_IMAGES))
+    submit(formData, { method: "post", encType: "multipart/form-data" })
   }
 
   return <>
@@ -171,7 +264,7 @@ export default function Post({ actionData }: Route.ComponentProps) {
             Choose what kind of post this is, then add a title and information
           </CardDescription>
         </CardHeader>
-        <Form method="post" encType="multipart/form-data">
+        <Form method="post" encType="multipart/form-data" onSubmit={onSubmit}>
           <input type="hidden" name="postId" value={postId} />
           <CardContent>
             <div className="flex flex-col gap-6">
@@ -219,26 +312,25 @@ export default function Post({ actionData }: Route.ComponentProps) {
                 />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="images">Images (up to {MAX_IMAGES})</Label>
+                <Label htmlFor="media">Photos and videos (up to {MAX_FILES})</Label>
                 <Input
-                  ref={imagesInput}
-                  id="images"
+                  id="media"
                   type="file"
-                  name="images"
-                  accept="image/*"
+                  accept="image/*,video/*"
                   multiple
-                  disabled={files.length >= MAX_IMAGES}
-                  onChange={onImagesChange}
+                  disabled={attachments.length >= MAX_FILES}
+                  onChange={onFilesChange}
                 />
-                {previews.length > 0 && (
+                <p className="text-sm text-muted-foreground">Videos can be up to 1 minute long</p>
+                {attachments.length > 0 && (
                   <div className="flex flex-wrap gap-2">
-                    {previews.map((url, i) => (
-                      <div key={url} className="relative">
-                        <img src={url} alt="" className="size-20 rounded-lg border object-cover" />
+                    {attachments.map((attachment) => (
+                      <div key={attachment.key} className="relative">
+                        <AttachmentPreview attachment={attachment} />
                         <button
                           type="button"
-                          aria-label="Remove image"
-                          onClick={() => updateFiles(files.filter((_, j) => j !== i))}
+                          aria-label="Remove attachment"
+                          onClick={() => remove(attachment.key)}
                           className="absolute -top-2 -right-2 size-5 rounded-full bg-black text-xs text-white"
                         >
                           ×
@@ -247,12 +339,13 @@ export default function Post({ actionData }: Route.ComponentProps) {
                     ))}
                   </div>
                 )}
+                {attachmentError && <p className="text-sm text-destructive">{attachmentError}</p>}
               </div>
             </div>
           </CardContent>
           <CardFooter className="flex-col gap-2 mt-6">
-            <Button type="submit" className="w-full" disabled={posting}>
-              {posting ? "Posting..." : "Post"}
+            <Button type="submit" className="w-full" disabled={posting || compressing}>
+              {posting ? "Posting..." : compressing ? "Compressing video..." : "Post"}
             </Button>
             {!posting && actionData}
           </CardFooter>

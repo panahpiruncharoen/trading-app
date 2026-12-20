@@ -36,34 +36,41 @@ function upload(storage: ReturnType<typeof as>, path: string, size = 10, content
 describe("post images", () => {
   it("can be uploaded by the post's author at index 0 to 4", async () => {
     for (const index of [0, 4]) {
-      await assertSucceeds(upload(as("alice"), `images/alice/posts/p1/${index}`))
+      await assertSucceeds(upload(as("alice"), `posts/alice/p1/${index}`))
     }
   })
 
   it("can't be uploaded past index 4 or with another name", async () => {
-    await assertFails(upload(as("alice"), "images/alice/posts/p1/5"))
-    await assertFails(upload(as("alice"), "images/alice/posts/p1/10"))
-    await assertFails(upload(as("alice"), "images/alice/posts/p1/photo.png"))
+    await assertFails(upload(as("alice"), "posts/alice/p1/5"))
+    await assertFails(upload(as("alice"), "posts/alice/p1/10"))
+    await assertFails(upload(as("alice"), "posts/alice/p1/photo.png"))
   })
 
   it("can't be uploaded into someone else's folder or while signed out", async () => {
-    await assertFails(upload(as("bob"), "images/alice/posts/p1/0"))
-    await assertFails(upload(env.unauthenticatedContext().storage(), "images/alice/posts/p1/0"))
+    await assertFails(upload(as("bob"), "posts/alice/p1/0"))
+    await assertFails(upload(env.unauthenticatedContext().storage(), "posts/alice/p1/0"))
   })
 
   it("must be an image under 5 MB", async () => {
-    await assertFails(upload(as("alice"), "images/alice/posts/p1/0", 10, "text/plain"))
-    await assertFails(upload(as("alice"), "images/alice/posts/p1/1", 5 * 1024 * 1024))
-    await assertSucceeds(upload(as("alice"), "images/alice/posts/p1/2", 5 * 1024 * 1024 - 1))
+    await assertFails(upload(as("alice"), "posts/alice/p1/0", 10, "text/plain"))
+    await assertFails(upload(as("alice"), "posts/alice/p1/1", 5 * 1024 * 1024))
+    await assertSucceeds(upload(as("alice"), "posts/alice/p1/2", 5 * 1024 * 1024 - 1))
+  })
+
+  it("can be a video under 20 MB", async () => {
+    await assertSucceeds(upload(as("alice"), "posts/alice/p1/0", 20 * 1024 * 1024 - 1, "video/mp4"))
+    await assertFails(upload(as("alice"), "posts/alice/p1/1", 20 * 1024 * 1024, "video/mp4"))
+    // the larger limit is for videos only
+    await assertFails(upload(as("alice"), "posts/alice/p1/2", 6 * 1024 * 1024, "image/png"))
   })
 
   it("can be read by anyone but only deleted by the author", async () => {
     await env.withSecurityRulesDisabled(async (context) => {
-      await uploadBytes(ref(context.storage(), "images/alice/posts/p1/0"), new Uint8Array(10), { contentType: "image/png" })
+      await uploadBytes(ref(context.storage(), "posts/alice/p1/0"), new Uint8Array(10), { contentType: "image/png" })
     })
-    await assertSucceeds(getBytes(ref(env.unauthenticatedContext().storage(), "images/alice/posts/p1/0")))
-    await assertFails(deleteObject(ref(as("bob"), "images/alice/posts/p1/0")))
-    await assertSucceeds(deleteObject(ref(as("alice"), "images/alice/posts/p1/0")))
+    await assertSucceeds(getBytes(ref(env.unauthenticatedContext().storage(), "posts/alice/p1/0")))
+    await assertFails(deleteObject(ref(as("bob"), "posts/alice/p1/0")))
+    await assertSucceeds(deleteObject(ref(as("alice"), "posts/alice/p1/0")))
   })
 })
 

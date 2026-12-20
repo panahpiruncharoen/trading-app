@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { getDownloadURL } from "firebase/storage"
-import { getImageUrls } from "~/lib/images"
+import { getPostMedia } from "~/lib/images"
 
 vi.mock("~/lib/firebase", () => ({ storage: {} }))
 vi.mock("firebase/storage", () => ({
@@ -15,14 +15,20 @@ beforeEach(() => {
   })
 })
 
-it("returns a url for every image, in order", async () => {
-  expect(await getImageUrls(["a/0", "a/1"])).toEqual(["https://example.com/a/0", "https://example.com/a/1"])
+it("returns a url for every file, in order", async () => {
+  expect(await getPostMedia(["a/0", "a/1"], ["image", "video"])).toEqual([
+    { url: "https://example.com/a/0", type: "image" },
+    { url: "https://example.com/a/1", type: "video" },
+  ])
 })
 
-it("skips images that can't be found", async () => {
-  expect(await getImageUrls(["a/0", "missing/1", "a/2"])).toEqual(["https://example.com/a/0", "https://example.com/a/2"])
+it("skips files that can't be found, keeping the others' types", async () => {
+  expect(await getPostMedia(["a/0", "missing/1", "a/2"], ["image", "image", "video"])).toEqual([
+    { url: "https://example.com/a/0", type: "image" },
+    { url: "https://example.com/a/2", type: "video" },
+  ])
 })
 
-it("returns nothing when there are no images", async () => {
-  expect(await getImageUrls()).toEqual([])
+it("returns nothing when there are no files", async () => {
+  expect(await getPostMedia()).toEqual([])
 })

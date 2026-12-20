@@ -2,7 +2,8 @@ import type { Route } from "./+types/profile";
 import { NavLink, useNavigate, useSearchParams } from "react-router";
 import { redirect, Form } from "react-router";
 import { auth, db } from "~/lib/firebase"
-import { getImageUrls } from "~/lib/images"
+import { getPostMedia, type PostMedia } from "~/lib/images"
+import { PostMediaList } from "~/components/post-media"
 import { CountryList } from "~/lib/countries"
 import { updateProfile } from "firebase/auth";
 import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
@@ -54,8 +55,8 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
       status: getRequestStatus(post),
       title: post.title ?? "",
       content: post.content ?? "",
-      // posts made before images existed have none
-      images: await getImageUrls(post.images),
+      // posts always have mediaPaths and mediaTypes, the defaults only keep a malformed one from breaking the page
+      media: await getPostMedia(post.mediaPaths, post.mediaTypes),
       timestamp: post.timestamp?.toDate().toLocaleDateString("en-GB") ?? "",
       }
     }))
@@ -167,7 +168,7 @@ type ProfilePostProps = {
   title: string,
   timestamp: string,
   content: string,
-  images: string[],
+  media: PostMedia[],
   canEdit: boolean,
   isEditing: boolean,
   error: string | null | undefined,
@@ -175,7 +176,7 @@ type ProfilePostProps = {
   onCancel: () => void,
 }
 
-function ProfilePost({id, uid, type, status, title, timestamp, content, images, canEdit, isEditing, error, onEdit, onCancel}: ProfilePostProps) {
+function ProfilePost({id, uid, type, status, title, timestamp, content, media, canEdit, isEditing, error, onEdit, onCancel}: ProfilePostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   if (isEditing) {
@@ -235,15 +236,7 @@ function ProfilePost({id, uid, type, status, title, timestamp, content, images, 
       </CardHeader>
       <CardContent>
         <p className="whitespace-pre-wrap">{content}</p>
-        {images.length > 0 && (
-          <div className="flex flex-wrap gap-2 mt-3">
-            {images.map((url) => (
-              <a key={url} href={url} target="_blank" rel="noreferrer">
-                <img src={url} alt="" className="size-24 rounded-lg border object-cover" />
-              </a>
-            ))}
-          </div>
-        )}
+        <PostMediaList media={media} />
       </CardContent>
       {type === "request" && !canEdit && (
         <CardFooter className="flex-col gap-2">

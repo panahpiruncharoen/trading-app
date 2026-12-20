@@ -8,15 +8,18 @@ service cloud.firestore {
         && str(d.country, 100) && str(d.phoneNumber, 30);
     }
     // rules can't loop over lists, so each of the 5 slots is checked on its own
-    // keep in sync with the image paths in app/routes/post.tsx and storage.rules
-    function imageAt(d, postId, i) {
-      return d.images.size() <= i
-        || d.images[i] == 'images/' + d.uid + '/posts/' + postId + '/' + string(i);
+    // keep in sync with the media paths in app/routes/post.tsx and storage.rules
+    // mediaTypes[i] says whether the file at mediaPaths[i] is a photo or a video
+    function mediaAt(d, postId, i) {
+      return d.mediaPaths.size() <= i
+        || (d.mediaPaths[i] == 'posts/' + d.uid + '/' + postId + '/' + string(i)
+          && d.mediaTypes[i] in ['image', 'video']);
     }
-    function validImages(d, postId) {
-      return !('images' in d) || (d.images is list && d.images.size() <= 5
-        && imageAt(d, postId, 0) && imageAt(d, postId, 1) && imageAt(d, postId, 2)
-        && imageAt(d, postId, 3) && imageAt(d, postId, 4));
+    function validMedia(d, postId) {
+      return d.mediaPaths is list && d.mediaTypes is list
+        && d.mediaPaths.size() <= 5 && d.mediaTypes.size() == d.mediaPaths.size()
+        && mediaAt(d, postId, 0) && mediaAt(d, postId, 1) && mediaAt(d, postId, 2)
+        && mediaAt(d, postId, 3) && mediaAt(d, postId, 4);
     }
 
     // keep in sync with updateDonation in app/lib/donations.ts
@@ -45,13 +48,13 @@ service cloud.firestore {
     match /posts/{postId} {
       allow read: if true;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid','type','title','content','images','timestamp'])
+        && request.resource.data.keys().hasOnly(['uid','type','title','content','mediaPaths','mediaTypes','timestamp'])
         && request.resource.data.uid == request.auth.uid
         // keep in sync with app/lib/post-types.ts
         && request.resource.data.type in ['exchange', 'donation', 'request']
         && str(request.resource.data.title, 200)
         && str(request.resource.data.content, 5000)
-        && validImages(request.resource.data, postId)
+        && validMedia(request.resource.data, postId)
         && request.resource.data.timestamp == request.time;
       allow update: if signedIn() && (
         (resource.data.uid == request.auth.uid

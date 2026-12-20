@@ -5,7 +5,9 @@ import { clientLoader } from "~/routes/home"
 const auth = vi.hoisted(() => ({ authStateReady: async () => {}, currentUser: null as { uid: string } | null }))
 
 vi.mock("~/lib/firebase", () => ({ auth, db: {} }))
-vi.mock("~/lib/images", () => ({ getImageUrls: async (paths: string[] = []) => paths.map((path) => `url:${path}`) }))
+vi.mock("~/lib/images", () => ({
+  getPostMedia: async (paths: string[] = [], types: string[] = []) => paths.map((path, i) => ({ url: `url:${path}`, type: types[i] ?? "image" })),
+}))
 vi.mock("firebase/firestore", () => ({
   // each query is reduced to its collection's name, so getDocs can answer per collection
   collection: (_db: unknown, name: string) => name,
@@ -24,7 +26,7 @@ const names: Record<string, Record<string, string>> = {
 }
 
 function posts(...uids: string[]) {
-  return { docs: uids.map((uid, i) => ({ id: `p${i}`, data: () => ({ uid, title: `post ${i}`, images: [`images/${uid}/posts/${i}/0`] }) })) }
+  return { docs: uids.map((uid, i) => ({ id: `p${i}`, data: () => ({ uid, title: `post ${i}`, mediaPaths: [`posts/${uid}/${i}/0`], mediaTypes: ["image"] }) })) }
 }
 
 function snapshot(docs: { id: string, data: Record<string, unknown> }[]) {
@@ -47,8 +49,8 @@ beforeEach(() => {
 it("hides your own posts and adds each author's name and the image urls", async () => {
   serve(posts("alice", "me", "bob") as never)
   expect(await clientLoader()).toEqual([
-    { id: "p0", uid: "alice", status: "open", title: "post 0", images: ["url:images/alice/posts/0/0"], username: "Alice Smith" },
-    { id: "p2", uid: "bob", status: "open", title: "post 2", images: ["url:images/bob/posts/2/0"], username: "Bob" },
+    { id: "p0", uid: "alice", status: "open", title: "post 0", media: [{ url: "url:posts/alice/0/0", type: "image" }], username: "Alice Smith" },
+    { id: "p2", uid: "bob", status: "open", title: "post 2", media: [{ url: "url:posts/bob/2/0", type: "image" }], username: "Bob" },
   ])
 })
 
