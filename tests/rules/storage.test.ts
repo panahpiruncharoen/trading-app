@@ -67,6 +67,36 @@ describe("post images", () => {
   })
 })
 
+describe("chat media", () => {
+  it("can be uploaded by the sender as a photo under 2 MB or a video under 20 MB", async () => {
+    await assertSucceeds(upload(as("alice"), "chats/alice/bob/m1", 2 * 1024 * 1024 - 1, "image/jpeg"))
+    await assertSucceeds(upload(as("alice"), "chats/alice/bob/m2", 20 * 1024 * 1024 - 1, "video/mp4"))
+    await assertFails(upload(as("alice"), "chats/alice/bob/m3", 2 * 1024 * 1024, "image/jpeg"))
+    await assertFails(upload(as("alice"), "chats/alice/bob/m4", 20 * 1024 * 1024, "video/mp4"))
+    await assertFails(upload(as("alice"), "chats/alice/bob/m5", 10, "application/pdf"))
+  })
+
+  it("can't be uploaded as someone else, to yourself, over an existing file or while signed out", async () => {
+    await assertSucceeds(upload(as("alice"), "chats/alice/bob/m0"))
+    await assertFails(upload(as("alice"), "chats/alice/bob/m0"))
+    await assertFails(upload(as("bob"), "chats/alice/bob/m1"))
+    await assertFails(upload(as("alice"), "chats/alice/alice/m1"))
+    await assertFails(upload(env.unauthenticatedContext().storage(), "chats/alice/bob/m1"))
+  })
+
+  it("can only be seen by the two people in the chat, and only deleted by the sender", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await uploadBytes(ref(context.storage(), "chats/alice/bob/m1"), new Uint8Array(10), { contentType: "image/jpeg" })
+    })
+    await assertSucceeds(getBytes(ref(as("alice"), "chats/alice/bob/m1")))
+    await assertSucceeds(getBytes(ref(as("bob"), "chats/alice/bob/m1")))
+    await assertFails(getBytes(ref(as("carol"), "chats/alice/bob/m1")))
+    await assertFails(getBytes(ref(env.unauthenticatedContext().storage(), "chats/alice/bob/m1")))
+    await assertFails(deleteObject(ref(as("bob"), "chats/alice/bob/m1")))
+    await assertSucceeds(deleteObject(ref(as("alice"), "chats/alice/bob/m1")))
+  })
+})
+
 it("denies every other path", async () => {
   await assertFails(upload(as("alice"), "avatars/alice"))
   await assertFails(getBytes(ref(as("alice"), "avatars/alice")))

@@ -248,6 +248,34 @@ describe("chats", () => {
     await assertFails(sendMessage(as("alice"), "alice", "bob", { read: false }))
   })
 
+  it("can carry a photo or video named by the message, with or without text", async () => {
+    for (const [type, content] of [["image", ""], ["video", "look"]]) {
+      await seed("rateLimits/alice", { lastMessageAt: Timestamp.fromMillis(Date.now() - 3_000) })
+      const db = as("alice")
+      const message = doc(collection(db, "chats"))
+      const batch = writeBatch(db)
+      batch.set(message, {
+        chatId: "alicebob", content, from: "alice", to: "bob", timestamp: serverTimestamp(),
+        mediaPath: `chats/alice/bob/${message.id}`, mediaType: type,
+      })
+      batch.set(doc(db, "rateLimits", "alice"), { lastMessageAt: serverTimestamp() })
+      await assertSucceeds(batch.commit())
+    }
+  })
+
+  it("rejects media at another path, of another type, or without its type", async () => {
+    await assertFails(sendMessage(as("alice"), "alice", "bob", { mediaPath: "chats/alice/bob/other", mediaType: "image" }))
+    await assertFails(sendMessage(as("alice"), "alice", "bob", { mediaPath: "images/alice/posts/p1/0", mediaType: "image" }))
+    const db = as("alice")
+    const message = doc(collection(db, "chats"))
+    for (const media of [{ mediaPath: `chats/alice/bob/${message.id}`, mediaType: "pdf" }, { mediaPath: `chats/alice/bob/${message.id}` }, { mediaType: "image", content: "" }]) {
+      const batch = writeBatch(db)
+      batch.set(message, { chatId: "alicebob", content: "hi", from: "alice", to: "bob", timestamp: serverTimestamp(), ...media })
+      batch.set(doc(db, "rateLimits", "alice"), { lastMessageAt: serverTimestamp() })
+      await assertFails(batch.commit())
+    }
+  })
+
   it("can only be read by the sender and the recipient", async () => {
     await seed("chats/m1", { chatId: "alicebob", content: "hello", from: "alice", to: "bob", timestamp: Timestamp.now() })
     await assertSucceeds(getDoc(doc(as("alice"), "chats/m1")))

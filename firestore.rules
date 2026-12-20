@@ -121,6 +121,14 @@ service cloud.firestore {
         && resource.data.lastMessageAt + duration.value(2, 's') <= request.time;
     }
 
+    // a photo or video is uploaded before its message, at a path named by the message,
+    // see chatMediaPath in app/lib/chat.ts and storage.rules
+    function validChatMedia(d, messageId) {
+      return (!('mediaPath' in d) && !('mediaType' in d))
+        || (d.mediaPath == 'chats/' + d.from + '/' + d.to + '/' + messageId
+          && d.mediaType in ['image', 'video']);
+    }
+
     match /chats/{messageId} {
       allow read: if signedIn()
         // two separate equalities (not `in [from, to]`) so both the
@@ -128,7 +136,7 @@ service cloud.firestore {
         && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
       // getAfter on rateLimits only passes if it was updated in this same batch
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['chatId','content','from','to','timestamp'])
+        && request.resource.data.keys().hasOnly(['chatId','content','from','to','timestamp','mediaPath','mediaType'])
         && request.resource.data.from == request.auth.uid
         && request.resource.data.to != request.auth.uid
         && exists(/databases/$(database)/documents/users/$(request.resource.data.to))
@@ -137,7 +145,10 @@ service cloud.firestore {
         && request.resource.data.chatId == (request.resource.data.from < request.resource.data.to
              ? request.resource.data.from + request.resource.data.to
              : request.resource.data.to + request.resource.data.from)
-        && str(request.resource.data.content, 2000)
+        // the text can be left empty when a photo or video is attached
+        && request.resource.data.content is string && request.resource.data.content.size() <= 2000
+        && (request.resource.data.content.size() > 0 || 'mediaPath' in request.resource.data)
+        && validChatMedia(request.resource.data, messageId)
         && request.resource.data.timestamp == request.time;
     }
 

@@ -15,6 +15,19 @@ service firebase.storage {
         && request.resource.size < 5 * 1024 * 1024;
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
+    // a photo or video sent in a chat, named by the id of the message it belongs to,
+    // so only the two people in that chat can see it
+    // keep in sync with app/lib/media.ts, chatMediaPath in app/lib/chat.ts and firestore.rules
+    match /chats/{from}/{to}/{messageId} {
+      allow read: if request.auth != null && (request.auth.uid == from || request.auth.uid == to);
+      // resource == null, as uploading over a file counts as create too, so a sent file can't be swapped
+      allow create: if request.auth != null && request.auth.uid == from && from != to
+        && resource == null
+        && ((request.resource.contentType.matches('image/.*') && request.resource.size < 2 * 1024 * 1024)
+          || (request.resource.contentType.matches('video/.*') && request.resource.size < 20 * 1024 * 1024));
+      // lets the sender clean up a file whose message was refused
+      allow delete: if request.auth != null && request.auth.uid == from;
+    }
     match /{allPaths=**} {
       allow read, write: if false;
     }

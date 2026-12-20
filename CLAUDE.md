@@ -111,6 +111,8 @@ Fields:
 - content: string
 - from: string (uid of the sender)
 - to: string (uid of the receiver)
+- mediaPath: string (optional, a photo or video sent with the message, at chats/{from}/{to}/{messageId}; content may be empty when it is set)
+- mediaType: string (set together with mediaPath: "image", "video")
 
 ## Collections: donations
 
@@ -137,3 +139,5 @@ Fields:
 # Image storage path pattern
 images/{uid}/posts/{postId}/{index}
 Notes: maximum images per post is 5. Files are named by their index (0-4), which is how storage.rules enforces the limit.
+
+images/... are post images. Chat photos and videos are stored at chats/{fromUid}/{toUid}/{messageId}, readable only by those two users. They are compressed in the browser before upload (see app/lib/media.ts): photos are at most 1600px, JPEG at quality 0.8, and under 2 MB; videos are at most 60 s and 1280px, about 1.5 Mbps, and under 20 MB. storage.rules enforces the size limits.
