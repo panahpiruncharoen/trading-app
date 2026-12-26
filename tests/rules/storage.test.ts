@@ -6,6 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing"
+import { doc, setDoc } from "firebase/firestore"
 import { deleteObject, getBytes, ref, uploadBytes } from "firebase/storage"
 
 let env: RulesTestEnvironment
@@ -19,6 +20,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await env.clearStorage()
+  await env.clearFirestore()
 })
 
 afterAll(async () => {
@@ -91,7 +93,7 @@ describe("chat media", () => {
     await assertFails(upload(env.unauthenticatedContext().storage(), "chats/alice/bob/m1"))
   })
 
-  it("can only be seen by the two people in the chat, and only deleted by the sender", async () => {
+  it("can only be seen by the two people in the chat, and only deleted by the sender while it has no message", async () => {
     await env.withSecurityRulesDisabled(async (context) => {
       await uploadBytes(ref(context.storage(), "chats/alice/bob/m1"), new Uint8Array(10), { contentType: "image/jpeg" })
     })
@@ -101,6 +103,21 @@ describe("chat media", () => {
     await assertFails(getBytes(ref(env.unauthenticatedContext().storage(), "chats/alice/bob/m1")))
     await assertFails(deleteObject(ref(as("bob"), "chats/alice/bob/m1")))
     await assertSucceeds(deleteObject(ref(as("alice"), "chats/alice/bob/m1")))
+  })
+
+  it("can't be deleted or replaced by anyone once its message was sent", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      for (const id of ["m1", "m2"]) {
+        await uploadBytes(ref(context.storage(), `chats/alice/bob/${id}`), new Uint8Array(10), { contentType: "image/jpeg" })
+      }
+      await setDoc(doc(context.firestore(), "chats/m1"), { from: "alice", to: "bob", mediaPath: "chats/alice/bob/m1", mediaType: "image" })
+    })
+    await assertFails(deleteObject(ref(as("alice"), "chats/alice/bob/m1")))
+    await assertFails(deleteObject(ref(as("bob"), "chats/alice/bob/m1")))
+    await assertFails(upload(as("alice"), "chats/alice/bob/m1"))
+    await assertSucceeds(getBytes(ref(as("bob"), "chats/alice/bob/m1")))
+    // another file's message doesn't matter
+    await assertSucceeds(deleteObject(ref(as("alice"), "chats/alice/bob/m2")))
   })
 })
 
