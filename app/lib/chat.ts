@@ -1,6 +1,7 @@
-import { collection, doc, serverTimestamp, writeBatch, type Firestore } from "firebase/firestore"
+import { collection, doc, runTransaction, serverTimestamp, writeBatch, type Firestore } from "firebase/firestore"
 import { deleteObject, ref, uploadBytes, type FirebaseStorage } from "firebase/storage"
 import { mediaTypeOf, type MediaType } from "~/lib/media"
+import { countUploads } from "~/lib/upload-limit"
 
 export type Message = {
   id: string
@@ -31,6 +32,15 @@ export function previewOf(message: Message) {
   return message.media?.type === "video" ? "Sent a video" : "Sent a photo"
 }
 
+// storage.rules only accepts a chat file that was reserved here first, which is refused once the user has sent too many
+function reserveUpload(db: Firestore, from: string, to: string, messageId: string) {
+  const reservation = doc(db, "chatUploads", from)
+  return runTransaction(db, async (transaction) => {
+    const last = (await transaction.get(reservation)).data()
+    transaction.set(reservation, { to, messageId, ...countUploads(last, 1) })
+  })
+}
+
 // the rules only accept a message together with its rate limit update;
 // a photo or video is uploaded first, and removed again if the message is then refused
 export async function sendMessage(
@@ -45,6 +55,7 @@ export async function sendMessage(
   const path = chatMediaPath(from, to, message.id)
   if (media) {
     if (!type) throw new Error("Only photos and videos can be sent")
+    await reserveUpload(db, from, to, message.id)
     await uploadBytes(ref(media.storage, path), media.file, { contentType: media.file.type })
   }
   const batch = writeBatch(db)

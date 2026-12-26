@@ -3,7 +3,7 @@ import { NavLink } from "react-router";
 import { redirect, Form, useNavigation, useSubmit } from "react-router";
 import { useEffect, useRef, useState } from "react";
 import { auth, db, storage } from "~/lib/firebase"
-import { collection, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
+import { collection, doc, getDoc, runTransaction, serverTimestamp, setDoc } from "firebase/firestore";
 import { deleteObject, ref, uploadBytes } from "firebase/storage";
 import { LogoutButton } from "~/components/logout-button"
 import { Button } from "~/components/ui/button"
@@ -27,6 +27,7 @@ import {
 } from "~/components/ui/select"
 import { getPostType, PostTypeList } from "~/lib/post-types"
 import { compressVideo, mediaTypeOf } from "~/lib/media"
+import { countUploads, MAX_UPLOADS } from "~/lib/upload-limit"
 
 // photos and videos share the same 5 slots
 // keep in sync with storage.rules and firestore.rules
@@ -41,6 +42,17 @@ function fileProblem(file: File) {
   if (type === "image" && file.size < MAX_IMAGE_SIZE) return null
   if (type === "video" && file.size < MAX_VIDEO_SIZE) return null
   return "Photos must be under 5 MB and videos under 20 MB"
+}
+
+// storage.rules only accepts a post's files once they are reserved here, which is refused after too many in a day
+function reserveUploads(uid: string, postId: string, files: number) {
+  const reservation = doc(db, "postUploads", uid)
+  return runTransaction(db, async (transaction) => {
+    const last = (await transaction.get(reservation)).data()
+    // trying the same post again doesn't count its files twice
+    if (last?.postId === postId && last.files >= files) return
+    transaction.set(reservation, { postId, files, ...countUploads(last, files) })
+  })
 }
 
 export async function clientLoader() {
@@ -92,6 +104,14 @@ export async function clientAction({
   }
   if (await alreadyPosted()) {
     return redirect("/profile")
+  }
+  if (files.length > 0) {
+    try {
+      await reserveUploads(user.uid, post.id, files.length)
+    } catch (error) {
+      console.error(error)
+      return `Could not upload your photos and videos. You may have reached the limit of ${MAX_UPLOADS} a day, so try again later or post without them`
+    }
   }
   // the rules only allow creating files and posts, never overwriting them, so a repeat can't make a second copy
   const uploads = await Promise.allSettled(files.map((file, i) => uploadBytes(ref(storage, mediaPaths[i]), file, { contentType: file.type })))
@@ -339,6 +359,7 @@ export default function Post({ actionData }: Route.ComponentProps) {
                     ))}
                   </div>
                 )}
+                {compressing && <p className="text-sm text-muted-foreground">Keep this tab open while your video is compressing</p>}
                 {attachmentError && <p className="text-sm text-destructive">{attachmentError}</p>}
               </div>
             </div>

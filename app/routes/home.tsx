@@ -1,6 +1,6 @@
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, Timestamp, where } from "firebase/firestore";
 import { auth, db } from "~/lib/firebase"
-import { getPostMedia, type PostMedia } from "~/lib/images"
+import { getPostMedia, type PostMedia } from "~/lib/post-media"
 import { PostMediaList } from "~/components/post-media"
 import { useContext } from "react";
 import { UserContext } from "~/lib/context"

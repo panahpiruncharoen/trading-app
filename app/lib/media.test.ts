@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { fitWithin, mediaProblem, mediaTypeOf, needsReencode, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from "~/lib/media"
+import { fitWithin, mediaProblem, mediaTypeOf, needsReencode, playsWidely, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from "~/lib/media"
 
 describe("mediaTypeOf", () => {
   it("tells photos and videos apart, and refuses anything else", () => {
@@ -39,7 +39,7 @@ describe("fitWithin", () => {
 })
 
 describe("needsReencode", () => {
-  const small = { width: 1280, height: 720, size: 5 * 1024 * 1024, duration: 60 }
+  const small = { width: 1280, height: 720, size: 5 * 1024 * 1024, duration: 60, playsWidely: true }
 
   it("keeps a video that is already small and low bitrate", () => {
     expect(needsReencode(small)).toBe(false)
@@ -49,5 +49,34 @@ describe("needsReencode", () => {
     expect(needsReencode({ ...small, width: 1920, height: 1080 })).toBe(true)
     expect(needsReencode({ ...small, size: 15 * 1024 * 1024, duration: 10 })).toBe(true)
     expect(needsReencode({ ...small, size: MAX_VIDEO_BYTES, duration: 1000 })).toBe(true)
+  })
+
+  it("re-encodes a small video that others may not be able to play", () => {
+    expect(needsReencode({ ...small, playsWidely: false })).toBe(true)
+  })
+})
+
+describe("playsWidely", () => {
+  // the part of an mp4 or mov that names each track's codec
+  const tracks = (...codecs: string[]) => new TextEncoder().encode(
+    "\0\0\0\x18ftypisom" + codecs.map((codec) => `stsd\0\0\0\0\0\0\0\x01\0\0\0\x10${codec}`).join("\0\0"),
+  )
+
+  it("accepts webm and H.264 mp4, whichever track comes first", () => {
+    expect(playsWidely("video/webm;codecs=vp9,opus", new Uint8Array())).toBe(true)
+    expect(playsWidely("video/mp4", tracks("avc1", "mp4a"))).toBe(true)
+    expect(playsWidely("video/mp4", tracks("mp4a", "avc1"))).toBe(true)
+  })
+
+  it("refuses iPhone .mov files and HEVC inside an mp4", () => {
+    expect(playsWidely("video/quicktime", tracks("hvc1", "mp4a"))).toBe(false)
+    expect(playsWidely("video/quicktime", tracks("avc1", "mp4a"))).toBe(false)
+    expect(playsWidely("video/mp4", tracks("hvc1", "mp4a"))).toBe(false)
+    expect(playsWidely("video/mp4", tracks("hev1", "mp4a"))).toBe(false)
+  })
+
+  it("refuses an mp4 whose codec can't be found", () => {
+    expect(playsWidely("video/mp4", new Uint8Array())).toBe(false)
+    expect(playsWidely("video/mp4", new TextEncoder().encode("stsd"))).toBe(false)
   })
 })

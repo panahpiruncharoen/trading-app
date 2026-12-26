@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { getDownloadURL } from "firebase/storage"
-import { getPostMedia } from "~/lib/images"
+import { getPostMedia } from "~/lib/post-media"
 
 vi.mock("~/lib/firebase", () => ({ storage: {} }))
 vi.mock("firebase/storage", () => ({

@@ -1,4 +1,4 @@
-// photos and videos sent in chat are shrunk in the browser before upload, so they don't fill up storage
+// photos and videos are shrunk in the browser before upload, so they don't fill up storage
 // keep the byte limits in sync with storage.rules
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 export const MAX_VIDEO_BYTES = 20 * 1024 * 1024
@@ -36,10 +36,25 @@ export function fitWithin(width: number, height: number, max: number, even = fal
   return { width: round(width * scale), height: round(height * scale) }
 }
 
-// a video already this small or smaller is uploaded as it is, without re-encoding
-export function needsReencode(video: { width: number, height: number, size: number, duration: number }) {
+// whether other people's browsers can be expected to play the video, not just this one: webm, or mp4 with H.264.
+// iPhones record .mov, and an mp4 can hold HEVC too, so the codec is read from the file itself
+export function playsWidely(type: string, bytes: Uint8Array) {
+  const container = type.split(";")[0].trim().toLowerCase()
+  if (container === "video/webm") return true
+  if (container !== "video/mp4") return false
+  // each track has an "stsd" box: its name, 4 bytes of version and flags, a 4-byte count and a 4-byte size, then the codec
+  const textAt = (start: number) => String.fromCharCode(...bytes.subarray(start, start + 4))
+  for (let i = bytes.indexOf(0x73); i !== -1; i = bytes.indexOf(0x73, i + 1)) {
+    if (textAt(i) === "stsd" && ["avc1", "avc3"].includes(textAt(i + 16))) return true
+  }
+  return false
+}
+
+// a small video that plays widely is uploaded as it is, without re-encoding
+export function needsReencode(video: { width: number, height: number, size: number, duration: number, playsWidely: boolean }) {
   const bitsPerSecond = (video.size * 8) / video.duration
-  return Math.max(video.width, video.height) > VIDEO_MAX_SIDE
+  return !video.playsWidely
+    || Math.max(video.width, video.height) > VIDEO_MAX_SIDE
     || bitsPerSecond > (VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND) * 1.25
     || video.size >= MAX_VIDEO_BYTES
 }
@@ -100,7 +115,10 @@ function recordingType() {
   return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? ""
 }
 
-// re-encodes by playing the video into a canvas and recording it, so it takes as long as the video lasts;
+const UNCONVERTIBLE = "This video's format may not play for others, and it couldn't be converted. Try an MP4 (H.264) video"
+
+// re-encodes by playing the video into a canvas and recording it, so it takes as long as the video lasts
+// and waits while the tab is hidden;
 // onProgress gets 0 to 1
 export async function compressVideo(file: File, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<File> {
   const video = await loadVideo(file)
@@ -109,20 +127,27 @@ export async function compressVideo(file: File, onProgress?: (done: number) => v
     if (!Number.isFinite(duration) || duration > MAX_VIDEO_SECONDS) {
       throw new Error(`Videos can be at most ${MAX_VIDEO_SECONDS} seconds long`)
     }
-    const source = { width: video.videoWidth, height: video.videoHeight, size: file.size, duration }
+    // a browser without the video's codec may still load its sound, which would re-encode to a black picture
+    if (!video.videoWidth || !video.videoHeight) throw new Error("This video can't be played in your browser")
+    const tooLarge = file.size >= MAX_VIDEO_BYTES
+    // a video over the limit is re-encoded anyway, so it isn't read into memory
+    const widely = !tooLarge && playsWidely(file.type, new Uint8Array(await file.arrayBuffer()))
+    const source = { width: video.videoWidth, height: video.videoHeight, size: file.size, duration, playsWidely: widely }
     if (!needsReencode(source)) return file
     if (typeof MediaRecorder === "undefined") {
-      if (file.size < MAX_VIDEO_BYTES) return file
-      throw new Error("This video is too large to send from this browser")
+      if (widely) return file
+      throw new Error(tooLarge ? "This video is too large to send from this browser" : UNCONVERTIBLE)
     }
     try {
-      return await reencode(file, video, onProgress, signal)
+      const result = await reencode(file, video, onProgress, signal)
+      // re-encoding rarely makes a video bigger, but if it does the original is better, as long as others can play it
+      return widely && result.size >= file.size ? file : result
     } catch (error) {
       if (signal?.aborted) throw error
-      // a browser that can't re-encode can still send a video that is under the limit
+      // a browser that can't re-encode can still send a video that is under the limit and that others can play
       console.error(error)
-      if (file.size < MAX_VIDEO_BYTES) return file
-      throw new Error("This video is too large to send. Try a shorter one")
+      if (widely) return file
+      throw new Error(tooLarge ? "This video is too large to send. Try a shorter one" : UNCONVERTIBLE)
     }
   } finally {
     video.pause()
@@ -160,19 +185,40 @@ async function reencode(file: File, video: HTMLVideoElement, onProgress?: (done:
     onProgress?.(Math.min(1, video.currentTime / video.duration))
     requestAnimationFrame(draw)
   }
+  let fail: (error: unknown) => void = () => {}
+  const ended = new Promise<void>((resolve, reject) => {
+    video.onended = () => resolve()
+    fail = reject
+  })
+  // a hidden tab stops drawing while the video plays on, which would record a frozen picture,
+  // so both wait until the tab is shown again
+  function followVisibility() {
+    if (document.hidden) {
+      video.pause()
+      if (recorder.state === "recording") recorder.pause()
+      return
+    }
+    if (recorder.state === "paused") recorder.resume()
+    // pausing before playback has started rejects with AbortError; it plays again once the tab is shown
+    video.play().catch((error) => { if (error?.name !== "AbortError") fail(error) })
+  }
   const abort = () => video.dispatchEvent(new Event("ended"))
   signal?.addEventListener("abort", abort)
   try {
     await audio.resume()
+    signal?.throwIfAborted()
     recorder.start(1000)
-    await video.play()
+    document.addEventListener("visibilitychange", followVisibility)
+    followVisibility()
     draw()
-    await new Promise<void>((resolve) => { video.onended = () => resolve() })
+    await ended
     drawing = false
+    document.removeEventListener("visibilitychange", followVisibility)
     recorder.stop()
     await stopped
   } finally {
     drawing = false
+    document.removeEventListener("visibilitychange", followVisibility)
     signal?.removeEventListener("abort", abort)
     if (recorder.state !== "inactive") recorder.stop()
     stream.getTracks().forEach((track) => track.stop())
@@ -182,8 +228,7 @@ async function reencode(file: File, video: HTMLVideoElement, onProgress?: (done:
   const type = (recorder.mimeType || mimeType || "video/webm").split(";")[0]
   const result = new File(chunks, renamed(file.name, type === "video/mp4" ? "mp4" : "webm"), { type })
   if (result.size >= MAX_VIDEO_BYTES) throw new Error("This video is still too large after compressing")
-  // re-encoding rarely makes a video bigger, but if it does the original is better
-  return result.size < file.size ? result : file
+  return result
 }
 
 // shrinks a photo or video picked for the chat, or explains why it can't be sent

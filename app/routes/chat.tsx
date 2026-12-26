@@ -74,7 +74,7 @@ export async function clientAction({
     await sendMessage(db, user.uid, params.uid, content, file ? { storage, file } : undefined)
   } catch (error) {
     console.error(error)
-    return { error: "Message not sent. You may be sending messages too quickly, or this user isn't accepting messages from you" }
+    return { error: "Message not sent. You may be sending messages too quickly, have sent too many photos and videos today, or this user isn't accepting messages from you" }
   }
   return { error: null }
 }
@@ -267,7 +267,7 @@ function AttachmentPreview({ attachment, onRemove }: { attachment: NonNullable<A
   return (
     <div className="flex w-full items-center gap-2">
       {"compressing" in attachment ? (
-        <p className="text-sm text-muted-foreground">Compressing... {Math.round(attachment.compressing * 100)}%</p>
+        <p className="text-sm text-muted-foreground">Compressing... {Math.round(attachment.compressing * 100)}%. Keep this tab open</p>
       ) : mediaTypeOf(attachment.file.type) === "video" ? (
         <video src={attachment.url} muted playsInline className="h-20 rounded-lg bg-black" />
       ) : (
