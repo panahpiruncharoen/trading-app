@@ -74,7 +74,7 @@ export async function clientAction({
     await sendMessage(db, user.uid, params.uid, content, file ? { storage, file } : undefined)
   } catch (error) {
     console.error(error)
-    return { error: "Message not sent. You may be sending messages too quickly, or this user isn't accepting messages from you" }
+    return { error: "Message not sent. You may be sending messages too quickly, have sent too many photos and videos today, or this user isn't accepting messages from you" }
   }
   return { error: null }
 }

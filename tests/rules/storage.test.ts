@@ -7,7 +7,7 @@ import {
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing"
 import { doc, setDoc } from "firebase/firestore"
-import { deleteObject, getBytes, ref, uploadBytes } from "firebase/storage"
+import { deleteObject, getBytes, listAll, ref, uploadBytes, type StorageReference } from "firebase/storage"
 
 let env: RulesTestEnvironment
 
@@ -18,8 +18,14 @@ beforeAll(async () => {
   })
 })
 
+// env.clearStorage only deletes files outside of any folder
+async function clear(folder: StorageReference): Promise<void> {
+  const { items, prefixes } = await listAll(folder)
+  await Promise.all([...items.map((item) => deleteObject(item)), ...prefixes.map(clear)])
+}
+
 beforeEach(async () => {
-  await env.clearStorage()
+  await env.withSecurityRulesDisabled((context) => clear(ref(context.storage())))
   await env.clearFirestore()
 })
 
@@ -33,6 +39,16 @@ function as(uid: string) {
 
 function upload(storage: ReturnType<typeof as>, path: string, size = 10, contentType = "image/png") {
   return uploadBytes(ref(storage, path), new Uint8Array(size), { contentType })
+}
+
+// lets this user upload this one chat file, the way reserveUpload in app/lib/chat.ts does
+async function reserve(from: string, to: string, messageId: string) {
+  await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "chatUploads", from), { to, messageId }))
+}
+
+async function uploadReserved(messageId: string, size?: number, contentType?: string) {
+  await reserve("alice", "bob", messageId)
+  return upload(as("alice"), `chats/alice/bob/${messageId}`, size, contentType)
 }
 
 describe("post media", () => {
@@ -78,19 +94,34 @@ describe("post media", () => {
 
 describe("chat media", () => {
   it("can be uploaded by the sender as a photo under 2 MB or a video under 20 MB", async () => {
-    await assertSucceeds(upload(as("alice"), "chats/alice/bob/m1", 2 * 1024 * 1024 - 1, "image/jpeg"))
-    await assertSucceeds(upload(as("alice"), "chats/alice/bob/m2", 20 * 1024 * 1024 - 1, "video/mp4"))
-    await assertFails(upload(as("alice"), "chats/alice/bob/m3", 2 * 1024 * 1024, "image/jpeg"))
-    await assertFails(upload(as("alice"), "chats/alice/bob/m4", 20 * 1024 * 1024, "video/mp4"))
-    await assertFails(upload(as("alice"), "chats/alice/bob/m5", 10, "application/pdf"))
+    await assertSucceeds(uploadReserved("m1", 2 * 1024 * 1024 - 1, "image/jpeg"))
+    await assertSucceeds(uploadReserved("m2", 20 * 1024 * 1024 - 1, "video/mp4"))
+    await assertFails(uploadReserved("m3", 2 * 1024 * 1024, "image/jpeg"))
+    await assertFails(uploadReserved("m4", 20 * 1024 * 1024, "video/mp4"))
+    await assertFails(uploadReserved("m5", 10, "application/pdf"))
   })
 
   it("can't be uploaded as someone else, to yourself, over an existing file or while signed out", async () => {
-    await assertSucceeds(upload(as("alice"), "chats/alice/bob/m0"))
-    await assertFails(upload(as("alice"), "chats/alice/bob/m0"))
+    await assertSucceeds(uploadReserved("m0"))
+    await assertFails(uploadReserved("m0"))
+    await reserve("alice", "bob", "m1")
     await assertFails(upload(as("bob"), "chats/alice/bob/m1"))
-    await assertFails(upload(as("alice"), "chats/alice/alice/m1"))
     await assertFails(upload(env.unauthenticatedContext().storage(), "chats/alice/bob/m1"))
+    await reserve("alice", "alice", "m1")
+    await assertFails(upload(as("alice"), "chats/alice/alice/m1"))
+  })
+
+  it("can only be uploaded once reserved, for that message and recipient", async () => {
+    await assertFails(upload(as("alice"), "chats/alice/bob/m1"))
+    await reserve("alice", "bob", "m1")
+    await assertFails(upload(as("alice"), "chats/alice/bob/m2"))
+    await assertFails(upload(as("alice"), "chats/alice/carol/m1"))
+    await assertSucceeds(upload(as("alice"), "chats/alice/bob/m1"))
+  })
+
+  it("can't be uploaded by a user the recipient has blocked, even if already reserved", async () => {
+    await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "users/bob/blocked/alice"), {}))
+    await assertFails(uploadReserved("m1"))
   })
 
   it("can only be seen by the two people in the chat, and only deleted by the sender while it has no message", async () => {
@@ -114,7 +145,7 @@ describe("chat media", () => {
     })
     await assertFails(deleteObject(ref(as("alice"), "chats/alice/bob/m1")))
     await assertFails(deleteObject(ref(as("bob"), "chats/alice/bob/m1")))
-    await assertFails(upload(as("alice"), "chats/alice/bob/m1"))
+    await assertFails(uploadReserved("m1"))
     await assertSucceeds(getBytes(ref(as("bob"), "chats/alice/bob/m1")))
     // another file's message doesn't matter
     await assertSucceeds(deleteObject(ref(as("alice"), "chats/alice/bob/m2")))

@@ -84,6 +84,18 @@ Written in the same batch as every chat message; the rules reject a message sent
 Fields:
 - lastMessageAt: timestamp
 
+## Collections: chatUploads
+
+Path: /chatUploads/{uid}
+
+Reserves the next chat photo or video {uid} uploads. storage.rules only accepts the file reserved here, and firestore.rules limits reservations to 50 per window; a new window can only start a day after the last one started. Can't be deleted.
+
+Fields:
+- to: string (uid of the receiver, who must exist and not have blocked {uid})
+- messageId: string (id of the message the file belongs to)
+- windowStart: timestamp
+- count: number (reservations made in this window, 1 to 50)
+
 ## Collections: posts
 
 Path: /posts/{postId}
@@ -141,4 +153,4 @@ Fields:
 posts/{uid}/{postId}/{index}
 Notes: maximum photos and videos per post is 5 together. Files are named by their index (0-4), which is how storage.rules enforces the limit. Photos are under 5 MB; videos are compressed in the browser like chat videos (at most 60 s) and are under 20 MB.
 
-posts/... are post photos and videos. Chat photos and videos are stored at chats/{fromUid}/{toUid}/{messageId}, readable only by those two users. They are compressed in the browser before upload (see app/lib/media.ts): photos are at most 1600px, JPEG at quality 0.8, and under 2 MB; videos are at most 60 s and 1280px, about 1.5 Mbps, and under 20 MB. storage.rules enforces the size limits.
+posts/... are post photos and videos. Chat photos and videos are stored at chats/{fromUid}/{toUid}/{messageId}, readable only by those two users. They are compressed in the browser before upload (see app/lib/media.ts): photos are at most 1600px, JPEG at quality 0.8, and under 2 MB; videos are at most 60 s and 1280px, about 1.5 Mbps, and under 20 MB. storage.rules enforces the size limits. Each upload is reserved in /chatUploads first. A daily Cloud Function (functions/index.js) deletes chat files older than a day that no message points to.

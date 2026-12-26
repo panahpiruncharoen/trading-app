@@ -124,6 +124,31 @@ service cloud.firestore {
         && resource.data.lastMessageAt + duration.value(2, 's') <= request.time;
     }
 
+    // reserves the one chat file this user may upload next, which storage.rules checks, so uploads are limited to
+    // 50 per window of at least a day; it can't be deleted, as that would reset the count
+    // keep in sync with reserveUpload in app/lib/chat.ts
+    match /chatUploads/{uid} {
+      function validUpload(d) {
+        return d.keys().hasOnly(['to','messageId','windowStart','count'])
+          && d.to is string && d.to != uid
+          // the ids firestore generates
+          && d.messageId is string && d.messageId.matches('[A-Za-z0-9]{20}')
+          && exists(/databases/$(database)/documents/users/$(d.to))
+          && !exists(/databases/$(database)/documents/users/$(d.to)/blocked/$(uid));
+      }
+      function startsWindow(d) { return d.windowStart == request.time && d.count == 1; }
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && validUpload(request.resource.data) && startsWindow(request.resource.data);
+      allow update: if signedIn() && request.auth.uid == uid
+        && validUpload(request.resource.data)
+        && ((resource.data.count < 50
+            && request.resource.data.count == resource.data.count + 1
+            && request.resource.data.windowStart == resource.data.windowStart)
+          || (resource.data.windowStart + duration.value(1, 'd') <= request.time
+            && startsWindow(request.resource.data)));
+    }
+
     // a photo or video is uploaded before its message, at a path named by the message,
     // see chatMediaPath in app/lib/chat.ts and storage.rules
     function validChatMedia(d, messageId) {

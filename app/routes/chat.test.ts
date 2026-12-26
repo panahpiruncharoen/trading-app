@@ -4,6 +4,7 @@ import { clientAction, clientLoader } from "~/routes/chat"
 
 const auth = vi.hoisted(() => ({ authStateReady: async () => {}, currentUser: null as { uid: string } | null }))
 const batch = vi.hoisted(() => ({ set: vi.fn(), commit: vi.fn() }))
+const transaction = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }))
 const files = vi.hoisted(() => ({ uploadBytes: vi.fn(), deleteObject: vi.fn() }))
 
 vi.mock("~/lib/firebase", () => ({ auth, db: {}, storage: {} }))
@@ -21,6 +22,7 @@ vi.mock("firebase/firestore", () => ({
   getDoc: vi.fn(),
   onSnapshot: vi.fn(),
   query: vi.fn(),
+  runTransaction: (_db: unknown, run: (t: typeof transaction) => unknown) => run(transaction),
   serverTimestamp: () => "now",
   where: vi.fn(),
   writeBatch: () => batch,
@@ -47,6 +49,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   auth.currentUser = { uid: "alice" }
   batch.commit.mockResolvedValue(undefined)
+  transaction.get.mockResolvedValue({ data: () => undefined })
   files.uploadBytes.mockResolvedValue(undefined)
   files.deleteObject.mockResolvedValue(undefined)
 })
@@ -111,6 +114,26 @@ describe("chat clientAction", () => {
       mediaPath: "chats/alice/bob/new", mediaType: "image",
     }])
     expect(files.uploadBytes.mock.invocationCallOrder[0]).toBeLessThan(batch.commit.mock.invocationCallOrder[0])
+  })
+
+  it.each([
+    ["starts a window with the first one", undefined, { windowStart: "now", count: 1 }],
+    ["counts up within the window", { windowStart: "earlier", count: 49 }, { windowStart: "earlier", count: 50 }],
+    ["tries a new window once it is full", { windowStart: "earlier", count: 50 }, { windowStart: "now", count: 1 }],
+  ])("reserves each upload before making it: %s", async (_, last, next) => {
+    transaction.get.mockResolvedValue({ data: () => last })
+    await send("", "bob", new File(["x"], "photo.jpg", { type: "image/jpeg" }))
+    expect(transaction.set).toHaveBeenCalledWith(expect.objectContaining({ path: "chatUploads/alice" }), { to: "bob", messageId: "new", ...next })
+    expect(transaction.set.mock.invocationCallOrder[0]).toBeLessThan(files.uploadBytes.mock.invocationCallOrder[0])
+  })
+
+  it("uploads nothing when the reservation is refused", async () => {
+    transaction.get.mockRejectedValue(new Error("permission-denied"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const photo = new File(["x"], "photo.jpg", { type: "image/jpeg" })
+    expect((await send("", "bob", photo) as { error: string }).error).toMatch(/^Message not sent/)
+    expect(files.uploadBytes).not.toHaveBeenCalled()
+    expect(batch.commit).not.toHaveBeenCalled()
   })
 
   it("refuses files that aren't media or are too large, without uploading", async () => {

@@ -220,6 +220,53 @@ describe("rateLimits", () => {
   })
 })
 
+describe("chat upload reservations", () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const ID = "a1B2c3D4e5F6g7H8i9J0"
+  const reserve = (uid: string, overrides: Record<string, unknown> = {}, owner = uid) =>
+    setDoc(doc(as(uid), "chatUploads", owner), { to: "bob", messageId: ID, windowStart: serverTimestamp(), count: 1, ...overrides })
+
+  beforeEach(async () => {
+    await seed("users/alice", { firstName: "Alice" })
+    await seed("users/bob", { firstName: "Bob" })
+  })
+
+  it("start at 1 now, for yourself only", async () => {
+    await assertFails(reserve("alice", { count: 0 }))
+    await assertFails(reserve("alice", { count: -100 }))
+    await assertFails(reserve("alice", { windowStart: Timestamp.fromMillis(Date.now() - 2 * DAY) }))
+    await assertFails(reserve("carol", {}, "alice"))
+    await assertSucceeds(reserve("alice"))
+  })
+
+  it("count up to 50 without moving the window", async () => {
+    const windowStart = Timestamp.fromMillis(Date.now() - DAY / 2)
+    await seed("chatUploads/alice", { to: "bob", messageId: ID, windowStart, count: 49 })
+    await assertFails(reserve("alice", { windowStart, count: 49 }))
+    await assertFails(reserve("alice", { windowStart, count: 51 }))
+    await assertFails(reserve("alice", { count: 50 }))
+    await assertSucceeds(reserve("alice", { windowStart, count: 50 }))
+    await assertFails(reserve("alice", { windowStart, count: 51 }))
+  })
+
+  it("can't start over within a day or by deleting the count", async () => {
+    await seed("chatUploads/alice", { to: "bob", messageId: ID, windowStart: Timestamp.fromMillis(Date.now() - DAY + 60_000), count: 50 })
+    await assertFails(reserve("alice"))
+    await assertFails(deleteDoc(doc(as("alice"), "chatUploads/alice")))
+    await seed("chatUploads/alice", { to: "bob", messageId: ID, windowStart: Timestamp.fromMillis(Date.now() - DAY - 60_000), count: 50 })
+    await assertSucceeds(reserve("alice"))
+  })
+
+  it("are refused for yourself, a missing user, a user who blocked you, odd ids and extra fields", async () => {
+    await assertFails(reserve("alice", { to: "alice" }))
+    await assertFails(reserve("alice", { to: "nobody" }))
+    await assertFails(reserve("alice", { messageId: "__x__" }))
+    await assertFails(reserve("alice", { extra: true }))
+    await seed("users/bob/blocked/alice", { createdAt: Timestamp.now() })
+    await assertFails(reserve("alice"))
+  })
+})
+
 describe("chats", () => {
   beforeEach(async () => {
     await seed("users/alice", { firstName: "Alice" })
