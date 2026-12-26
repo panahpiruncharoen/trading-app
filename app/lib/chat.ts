@@ -1,6 +1,7 @@
 import { collection, doc, runTransaction, serverTimestamp, writeBatch, type Firestore } from "firebase/firestore"
 import { deleteObject, ref, uploadBytes, type FirebaseStorage } from "firebase/storage"
 import { mediaTypeOf, type MediaType } from "~/lib/media"
+import { countUploads } from "~/lib/upload-limit"
 
 export type Message = {
   id: string
@@ -31,19 +32,12 @@ export function previewOf(message: Message) {
   return message.media?.type === "video" ? "Sent a video" : "Sent a photo"
 }
 
-// photos and videos a user can send per window of at least a day; keep in sync with chatUploads in firestore.rules
-export const MAX_UPLOADS = 50
-
 // storage.rules only accepts a chat file that was reserved here first, which is refused once the user has sent too many
 function reserveUpload(db: Firestore, from: string, to: string, messageId: string) {
   const reservation = doc(db, "chatUploads", from)
   return runTransaction(db, async (transaction) => {
     const last = (await transaction.get(reservation)).data()
-    // a full window is replaced by a new one, which the rules refuse until a day has passed
-    const next = last && last.count < MAX_UPLOADS
-      ? { windowStart: last.windowStart, count: last.count + 1 }
-      : { windowStart: serverTimestamp(), count: 1 }
-    transaction.set(reservation, { to, messageId, ...next })
+    transaction.set(reservation, { to, messageId, ...countUploads(last, 1) })
   })
 }
 

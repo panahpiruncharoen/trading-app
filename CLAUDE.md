@@ -96,6 +96,18 @@ Fields:
 - windowStart: timestamp
 - count: number (reservations made in this window, 1 to 50)
 
+## Collections: postUploads
+
+Path: /postUploads/{uid}
+
+The same for post photos and videos: reserves the next post {uid} uploads files for and how many, with its own limit of 50 files per window. Can't be deleted.
+
+Fields:
+- postId: string
+- files: number (1 to 5)
+- windowStart: timestamp
+- count: number (files reserved in this window, 1 to 50)
+
 ## Collections: posts
 
 Path: /posts/{postId}
@@ -153,4 +165,4 @@ Fields:
 posts/{uid}/{postId}/{index}
 Notes: maximum photos and videos per post is 5 together. Files are named by their index (0-4), which is how storage.rules enforces the limit. Photos are under 5 MB; videos are compressed in the browser like chat videos (at most 60 s) and are under 20 MB.
 
-posts/... are post photos and videos. Chat photos and videos are stored at chats/{fromUid}/{toUid}/{messageId}, readable only by those two users. They are compressed in the browser before upload (see app/lib/media.ts): photos are at most 1600px, JPEG at quality 0.8, and under 2 MB; videos are at most 60 s and 1280px, about 1.5 Mbps, and under 20 MB. storage.rules enforces the size limits. Each upload is reserved in /chatUploads first. A daily Cloud Function (functions/index.js) deletes chat files older than a day that no message points to.
+posts/... are post photos and videos. Chat photos and videos are stored at chats/{fromUid}/{toUid}/{messageId}, readable only by those two users. They are compressed in the browser before upload (see app/lib/media.ts): photos are at most 1600px, JPEG at quality 0.8, and under 2 MB; videos are at most 60 s and 1280px, about 1.5 Mbps, and under 20 MB. storage.rules enforces the size limits. Each upload is reserved in /chatUploads or /postUploads first. Daily Cloud Functions (functions/index.js) delete chat files that no message points to and post files whose post doesn't exist, once they are older than a day.

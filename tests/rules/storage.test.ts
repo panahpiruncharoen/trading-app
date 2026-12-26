@@ -51,7 +51,24 @@ async function uploadReserved(messageId: string, size?: number, contentType?: st
   return upload(as("alice"), `chats/alice/bob/${messageId}`, size, contentType)
 }
 
+// lets this user upload this many files for this one post, the way reserveUploads in app/routes/post.tsx does
+async function reservePost(uid: string, postId: string, files: number) {
+  await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "postUploads", uid), { postId, files }))
+}
+
 describe("post media", () => {
+  beforeEach(() => reservePost("alice", "p1", 5))
+
+  it("can only be uploaded once reserved, for that post and that many files", async () => {
+    await assertFails(upload(as("alice"), "posts/alice/p2/0"))
+    await assertFails(upload(as("bob"), "posts/bob/p1/0"))
+    await reservePost("alice", "p2", 2)
+    await assertFails(upload(as("alice"), "posts/alice/p1/0"))
+    await assertFails(upload(as("alice"), "posts/alice/p2/2"))
+    await assertSucceeds(upload(as("alice"), "posts/alice/p2/0"))
+    await assertSucceeds(upload(as("alice"), "posts/alice/p2/1"))
+  })
+
   it("can be uploaded by the post's author at index 0 to 4", async () => {
     for (const index of [0, 4]) {
       await assertSucceeds(upload(as("alice"), `posts/alice/p1/${index}`))

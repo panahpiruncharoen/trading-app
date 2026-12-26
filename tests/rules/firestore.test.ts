@@ -267,6 +267,43 @@ describe("chat upload reservations", () => {
   })
 })
 
+describe("post upload reservations", () => {
+  const DAY = 24 * 60 * 60 * 1000
+  const ID = "a1B2c3D4e5F6g7H8i9J0"
+  const reserve = (uid: string, files: number, overrides: Record<string, unknown> = {}, owner = uid) =>
+    setDoc(doc(as(uid), "postUploads", owner), { postId: ID, files, windowStart: serverTimestamp(), count: files, ...overrides })
+
+  it("start with 1 to 5 files now, for yourself only", async () => {
+    await assertFails(reserve("alice", 0))
+    await assertFails(reserve("alice", 6))
+    await assertFails(reserve("alice", 1.5))
+    await assertFails(reserve("alice", 5, { count: 1 }))
+    await assertFails(reserve("alice", 5, { windowStart: Timestamp.fromMillis(Date.now() - 2 * DAY) }))
+    await assertFails(reserve("alice", 5, { postId: "a/b" }))
+    await assertFails(reserve("alice", 5, { extra: true }))
+    await assertFails(reserve("bob", 5, {}, "alice"))
+    await assertSucceeds(reserve("alice", 5))
+  })
+
+  it("count every file up to 50 without moving the window", async () => {
+    const windowStart = Timestamp.fromMillis(Date.now() - DAY / 2)
+    await seed("postUploads/alice", { postId: ID, files: 5, windowStart, count: 46 })
+    await assertFails(reserve("alice", 5, { windowStart, count: 51 }))
+    await assertFails(reserve("alice", 4, { windowStart, count: 47 }))
+    await assertFails(reserve("alice", 4, { count: 50 }))
+    await assertSucceeds(reserve("alice", 4, { windowStart, count: 50 }))
+    await assertFails(reserve("alice", 1, { windowStart, count: 51 }))
+  })
+
+  it("can't start over within a day or by deleting the count", async () => {
+    await seed("postUploads/alice", { postId: ID, files: 5, windowStart: Timestamp.fromMillis(Date.now() - DAY + 60_000), count: 50 })
+    await assertFails(reserve("alice", 5))
+    await assertFails(deleteDoc(doc(as("alice"), "postUploads/alice")))
+    await seed("postUploads/alice", { postId: ID, files: 5, windowStart: Timestamp.fromMillis(Date.now() - DAY - 60_000), count: 50 })
+    await assertSucceeds(reserve("alice", 5))
+  })
+})
+
 describe("chats", () => {
   beforeEach(async () => {
     await seed("users/alice", { firstName: "Alice" })

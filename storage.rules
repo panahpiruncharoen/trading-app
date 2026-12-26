@@ -8,11 +8,18 @@ service firebase.storage {
     // filenames are the slot index 0-4, so a post can never hold more than 5 photos and videos
     // keep in sync with app/routes/post.tsx
     match /posts/{uid}/{postId}/{index} {
+      // the author must have reserved this many files for this post first, which is what limits uploads,
+      // see postUploads in firestore.rules
+      function reserved() {
+        let upload = firestore.get(/databases/(default)/documents/postUploads/$(uid)).data;
+        return upload.postId == postId && int(index) < upload.files;
+      }
       allow read: if true;
       allow create: if request.auth != null && request.auth.uid == uid
         && index.matches('[0-4]')
         && ((request.resource.contentType.matches('image/.*') && request.resource.size < 5 * 1024 * 1024)
-          || (request.resource.contentType.matches('video/.*') && request.resource.size < 20 * 1024 * 1024));
+          || (request.resource.contentType.matches('video/.*') && request.resource.size < 20 * 1024 * 1024))
+        && reserved();
       allow delete: if request.auth != null && request.auth.uid == uid;
     }
     // a photo or video sent in a chat, named by the id of the message it belongs to,

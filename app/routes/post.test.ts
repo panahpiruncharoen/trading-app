@@ -5,6 +5,8 @@ import { clientAction, clientLoader } from "~/routes/post"
 
 const auth = vi.hoisted(() => ({ authStateReady: async () => {}, currentUser: null as { uid: string } | null }))
 
+const transaction = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }))
+
 vi.mock("~/lib/firebase", () => ({
   auth,
   db: {},
@@ -14,6 +16,7 @@ vi.mock("firebase/firestore", () => ({
   collection: vi.fn(),
   doc: (_db: unknown, _collection: string, id: string) => ({ id }),
   getDoc: vi.fn(),
+  runTransaction: (_db: unknown, run: (t: typeof transaction) => unknown) => run(transaction),
   serverTimestamp: () => "now",
   setDoc: vi.fn(),
 }))
@@ -46,6 +49,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   auth.currentUser = { uid: "user1" }
   vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as never)
+  transaction.get.mockResolvedValue({ data: () => undefined })
   vi.mocked(uploadBytes).mockResolvedValue({} as never)
   vi.mocked(setDoc).mockResolvedValue()
 })
@@ -117,6 +121,36 @@ describe("post clientAction", () => {
       mediaTypes: ["image", "image"],
       timestamp: "now",
     })
+  })
+
+  it.each([
+    ["starts a window with the first files", undefined, { windowStart: "now", count: 2 }],
+    ["counts up within the window", { postId: "post0", files: 5, windowStart: "earlier", count: 48 }, { windowStart: "earlier", count: 50 }],
+    ["tries a new window when they don't fit", { postId: "post0", files: 5, windowStart: "earlier", count: 49 }, { windowStart: "now", count: 2 }],
+  ])("reserves the files before uploading them: %s", async (_, last, next) => {
+    transaction.get.mockResolvedValue({ data: () => last })
+    redirectsTo(await submit(valid, [file(), file()]), "/profile")
+    expect(transaction.set).toHaveBeenCalledWith({ id: "user1" }, { postId: "post1", files: 2, ...next })
+    expect(transaction.set.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(uploadBytes).mock.invocationCallOrder[0])
+  })
+
+  it("doesn't count the files again when the same post is retried", async () => {
+    transaction.get.mockResolvedValue({ data: () => ({ postId: "post1", files: 2, windowStart: "earlier", count: 50 }) })
+    redirectsTo(await submit(valid, [file(), file()]), "/profile")
+    expect(transaction.set).not.toHaveBeenCalled()
+  })
+
+  it("explains a refused reservation, without uploading or posting", async () => {
+    transaction.get.mockRejectedValue(new Error("permission-denied"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect(await submit(valid, [file()])).toMatch(/limit of 50 a day/)
+    expect(uploadBytes).not.toHaveBeenCalled()
+    expect(setDoc).not.toHaveBeenCalled()
+  })
+
+  it("reserves nothing for a post without files", async () => {
+    redirectsTo(await submit(valid), "/profile")
+    expect(transaction.get).not.toHaveBeenCalled()
   })
 
   it("ignores the empty file an empty input sends", async () => {
