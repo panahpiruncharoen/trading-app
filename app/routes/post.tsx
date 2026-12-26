@@ -27,7 +27,6 @@ import {
 } from "~/components/ui/select"
 import { getPostType, PostTypeList } from "~/lib/post-types"
 import { compressVideo, mediaTypeOf } from "~/lib/media"
-import { getPosition, toPostLocation, type Coordinates } from "~/lib/location"
 import { countUploads, MAX_UPLOADS } from "~/lib/upload-limit"
 
 // photos and videos share the same 5 slots
@@ -36,8 +35,6 @@ const MAX_FILES = 5
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024
 // videos are compressed in the browser first, see compressVideo in app/lib/media.ts
 const MAX_VIDEO_SIZE = 20 * 1024 * 1024
-// how long posting waits for a location that is still being found, before going on without it
-const LOCATION_WAIT = 5_000
 const TOO_MANY = `You can attach at most ${MAX_FILES} photos and videos`
 
 function fileProblem(file: File) {
@@ -95,10 +92,6 @@ export async function clientAction({
   if (!postId || postId.includes("/")) {
     return "Could not create your post, please try again"
   }
-  // missing when the author didn't share it; the post is then left out of Near Me
-  const location = formData.has("lat") && formData.has("lng")
-    ? toPostLocation({ lat: Number(formData.get("lat")), lng: Number(formData.get("lng")) })
-    : null
   const post = doc(db, "posts", postId)
   // files are named by index, so storage.rules can cap a post at 5; videos live in the same slots,
   // and mediaTypes says which slot holds which
@@ -135,7 +128,6 @@ export async function clientAction({
       mediaPaths,
       mediaTypes,
       timestamp: serverTimestamp(),
-      ...(location && { location }),
     })
   } catch (error) {
     console.error(error)
@@ -247,43 +239,11 @@ function AttachmentPreview({ attachment }: { attachment: Attachment }) {
     : <img src={attachment.url} alt="" className="size-20 rounded-lg border object-cover" />
 }
 
-// asks for the author's location as soon as the form opens, so it is usually known before they post
-function useLocation() {
-  const [status, setStatus] = useState<"locating" | "found" | "missing">("locating")
-  const [problem, setProblem] = useState("")
-  const position = useRef<Promise<Coordinates | null>>(Promise.resolve(null))
-
-  function locate() {
-    setStatus("locating")
-    position.current = getPosition().then((coordinates) => {
-      setStatus("found")
-      return coordinates
-    }, (error: Error) => {
-      setStatus("missing")
-      setProblem(error.message)
-      return null
-    })
-  }
-  useEffect(locate, [])
-
-  // null when there is none, or when it takes too long, like when the permission question is left open
-  function getLocation() {
-    return Promise.race([
-      position.current,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), LOCATION_WAIT)),
-    ])
-  }
-
-  return { status, problem, locate, getLocation }
-}
-
 export default function Post({ actionData }: Route.ComponentProps) {
   // stays the same across retries, and a new one comes with the next visit to this page
   const [postId] = useState(() => doc(collection(db, "posts")).id)
   // stays disabled until the action has finished, so the post can't be sent twice
-  const [waiting, setWaiting] = useState(false)
-  const posting = useNavigation().state !== "idle" || waiting
-  const { status: locationStatus, problem: locationProblem, locate, getLocation } = useLocation()
+  const posting = useNavigation().state !== "idle"
   const submit = useSubmit()
   const { attachments, error: attachmentError, add, remove } = useAttachments()
   const compressing = attachments.some((attachment) => "compressing" in attachment)
@@ -296,22 +256,14 @@ export default function Post({ actionData }: Route.ComponentProps) {
   }
 
   // the picked files are sent from state, as videos are swapped for their compressed copies
-  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (posting || compressing) return
     const formData = new FormData(event.currentTarget)
     for (const attachment of attachments) {
       if ("file" in attachment) formData.append("media", attachment.file)
     }
-    setWaiting(true)
-    const location = await getLocation()
-    if (location) {
-      formData.set("lat", String(location.lat))
-      formData.set("lng", String(location.lng))
-    }
-    // resolves once the action has finished
-    await submit(formData, { method: "post", encType: "multipart/form-data" })
-    setWaiting(false)
+    submit(formData, { method: "post", encType: "multipart/form-data" })
   }
 
   return <>
@@ -409,18 +361,6 @@ export default function Post({ actionData }: Route.ComponentProps) {
                 )}
                 {compressing && <p className="text-sm text-muted-foreground">Keep this tab open while your video is compressing</p>}
                 {attachmentError && <p className="text-sm text-destructive">{attachmentError}</p>}
-              </div>
-              <div className="grid gap-2">
-                <p className="text-sm font-medium">Location</p>
-                <p className="text-sm text-muted-foreground">
-                  {locationStatus === "locating" && "Finding your location. "}
-                  {locationStatus === "missing"
-                    ? `${locationProblem}. You can still post, but people won't find it with Near Me`
-                    : "Your approximate location (to about 1 km) is saved with the post and visible to everyone, so people nearby can find it"}
-                </p>
-                {locationStatus === "missing" && (
-                  <Button type="button" variant="outline" size="sm" className="w-fit" onClick={locate}>Use my location</Button>
-                )}
               </div>
             </div>
           </CardContent>

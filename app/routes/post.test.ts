@@ -123,16 +123,6 @@ describe("post clientAction", () => {
     })
   })
 
-  it("saves the author's location, rounded so it isn't exact", async () => {
-    redirectsTo(await submit({ ...valid, lat: "13.756331", lng: "100.501762" }), "/profile")
-    expect(vi.mocked(setDoc).mock.calls[0][1]).toMatchObject({ location: { lat: 13.76, lng: 100.5, geohash: expect.any(String) } })
-  })
-
-  it.each<Record<string, string>>([{}, { lat: "13" }, { lat: "north", lng: "100" }, { lat: "91", lng: "0" }])("posts without a location when it is %j", async (location) => {
-    redirectsTo(await submit({ ...valid, ...location }), "/profile")
-    expect(vi.mocked(setDoc).mock.calls[0][1]).not.toHaveProperty("location")
-  })
-
   it.each([
     ["starts a window with the first files", undefined, { windowStart: "now", count: 2 }],
     ["counts up within the window", { postId: "post0", files: 5, windowStart: "earlier", count: 48 }, { windowStart: "earlier", count: 50 }],

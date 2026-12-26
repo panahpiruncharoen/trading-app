@@ -139,21 +139,6 @@ describe("posts", () => {
     await assertFails(setDoc(doc(db, "posts/p4"), post("alice", { mediaTypes: "video" })))
   })
 
-  it("takes an optional, valid location that can't be changed later", async () => {
-    const db = as("alice")
-    const location = { lat: 13.76, lng: 100.5, geohash: "w4rqqb1h2k" }
-    await assertSucceeds(setDoc(doc(db, "posts/p1"), post("alice", { location })))
-    await assertFails(updateDoc(doc(db, "posts/p1"), { location: { ...location, lat: 1 } }))
-    await assertSucceeds(updateDoc(doc(db, "posts/p1"), { title: "Beans" }))
-    for (const bad of [
-      null, "Bangkok", {}, { lat: 13.76, lng: 100.5 },
-      { ...location, lat: 91 }, { ...location, lng: -181 }, { ...location, lat: "13" },
-      { ...location, geohash: "" }, { ...location, geohash: "w".repeat(11) }, { ...location, address: "1 Road" },
-    ]) {
-      await assertFails(setDoc(doc(db, "posts/p2"), post("alice", { location: bad })))
-    }
-  })
-
   it("needs both mediaPaths and mediaTypes", async () => {
     const db = as("alice")
     const { mediaPaths, ...noPaths } = post("alice")
