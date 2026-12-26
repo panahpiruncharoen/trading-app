@@ -160,7 +160,7 @@ export default function Home({loaderData}: Route.ComponentProps) {
           </>
         )}
       </div>
-      <div className="w-full flex items-center justify-center m-5">
+      <div className="w-full flex items-center justify-center my-5">
         <Field orientation="horizontal" className="w-1/2">
           <Input type="search" placeholder="Search..." />
           <Button>Search</Button>
