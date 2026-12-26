@@ -164,3 +164,25 @@ test("a user without a profile is shown as unknown", async ({ page }) => {
   await send(page, "hello?")
   await expect(page.getByText(/Message not sent/)).toBeVisible()
 })
+
+// a 1x1 png
+const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
+
+test("a photo can be sent without text and is seen by both users", async ({ browser }) => {
+  const alicePage = await signedIn(browser, alice)
+  const bobPage = await signedIn(browser, bob)
+  await alicePage.goto(`/chat/${bob.uid}`)
+  await bobPage.goto(`/chat/${alice.uid}`)
+
+  await alicePage.getByLabel("Photo or video", { exact: true }).setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: PHOTO })
+  await expect(alicePage.getByAltText("Photo to send")).toBeVisible()
+  await alicePage.getByRole("button", { name: "Send" }).click()
+  await expect(alicePage.getByAltText("Photo to send")).toHaveCount(0)
+
+  for (const page of [alicePage, bobPage]) {
+    await expect(page.getByAltText("Photo sent in chat")).toBeVisible()
+    await expect(page.getByAltText("Photo sent in chat")).toHaveJSProperty("complete", true)
+  }
+  // the conversation list, not the chat header, which also links to alice
+  await expect(bobPage.locator(`a[href="/chat/${alice.uid}"]`).filter({ hasText: "Alice Smith" })).toContainText("Sent a photo")
+})

@@ -5,15 +5,47 @@ rules_version = '2';
 //    /databases/(default)/documents/users/$(request.auth.uid)).data.isAdmin;
 service firebase.storage {
   match /b/{bucket}/o {
-    // filenames are the image index 0-4, so a post can never hold more than 5 images
+    // filenames are the slot index 0-4, so a post can never hold more than 5 photos and videos
     // keep in sync with app/routes/post.tsx
-    match /images/{uid}/posts/{postId}/{index} {
+    match /posts/{uid}/{postId}/{index} {
+      // the author must have reserved this many files for this post first, which is what limits uploads,
+      // see postUploads in firestore.rules
+      function reserved() {
+        let upload = firestore.get(/databases/(default)/documents/postUploads/$(uid)).data;
+        return upload.postId == postId && int(index) < upload.files;
+      }
       allow read: if true;
       allow create: if request.auth != null && request.auth.uid == uid
         && index.matches('[0-4]')
-        && request.resource.contentType.matches('image/.*')
-        && request.resource.size < 5 * 1024 * 1024;
+        && ((request.resource.contentType.matches('image/.*') && request.resource.size < 5 * 1024 * 1024)
+          || (request.resource.contentType.matches('video/.*') && request.resource.size < 20 * 1024 * 1024))
+        && reserved();
       allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+    // a photo or video sent in a chat, named by the id of the message it belongs to,
+    // so only the two people in that chat can see it
+    // keep in sync with app/lib/media.ts, chatMediaPath in app/lib/chat.ts and firestore.rules
+    match /chats/{from}/{to}/{messageId} {
+      // the sender must have reserved this file first, which is what limits uploads, see chatUploads in firestore.rules;
+      // storage rules can read at most 2 documents per request
+      function reserved() {
+        let upload = firestore.get(/databases/(default)/documents/chatUploads/$(from)).data;
+        return upload.to == to && upload.messageId == messageId;
+      }
+      function blocked() {
+        return firestore.exists(/databases/(default)/documents/users/$(to)/blocked/$(from));
+      }
+      allow read: if request.auth != null && (request.auth.uid == from || request.auth.uid == to);
+      // resource == null, as uploading over a file counts as create too, so a sent file can't be swapped
+      allow create: if request.auth != null && request.auth.uid == from && from != to
+        && resource == null
+        && ((request.resource.contentType.matches('image/.*') && request.resource.size < 2 * 1024 * 1024)
+          || (request.resource.contentType.matches('video/.*') && request.resource.size < 20 * 1024 * 1024))
+        && reserved() && !blocked();
+      // lets the sender clean up a file whose message was refused; once the message exists the file stays,
+      // as it may be proof in a dispute (messages themselves can't be changed or deleted)
+      allow delete: if request.auth != null && request.auth.uid == from
+        && !firestore.exists(/databases/(default)/documents/chats/$(messageId));
     }
     match /{allPaths=**} {
       allow read, write: if false;

@@ -6,7 +6,7 @@ export default defineConfig({
     tsconfigPaths: true,
   },
   test: {
-    include: ["app/**/*.test.ts"],
+    include: ["app/**/*.test.ts", "functions/*.test.js"],
     environment: "node",
   },
 });

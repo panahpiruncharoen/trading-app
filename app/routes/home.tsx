@@ -1,6 +1,7 @@
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, Timestamp, where } from "firebase/firestore";
 import { auth, db } from "~/lib/firebase"
-import { getImageUrls } from "~/lib/images"
+import { getPostMedia, type PostMedia } from "~/lib/post-media"
+import { PostMediaList } from "~/components/post-media"
 import { useContext } from "react";
 import { UserContext } from "~/lib/context"
 import type { Route } from "./+types/home";
@@ -63,8 +64,8 @@ export async function clientLoader() {
     && !gifted.has(post.id))
   return Promise.all(otherPosts.map(async (post)=>{
     const data = post.data()
-    // posts made before images existed have none
-    const images = await getImageUrls(data.images)
+    // posts always have mediaPaths and mediaTypes, the defaults only keep a malformed one from breaking the page
+    const media = await getPostMedia(data.mediaPaths, data.mediaTypes)
     // users can only be read when signed in, see firestore.rules
     const username = auth.currentUser ? await getUsername(data.uid) : "Member"
     return {
@@ -75,7 +76,7 @@ export async function clientLoader() {
       title: data.title as string,
       content: data.content as string,
       timestamp: data.timestamp as Timestamp,
-      images,
+      media,
       username,
     }
   }))
@@ -90,10 +91,10 @@ type PostProps = {
   title: string
   timestamp: string
   content: string
-  images: string[]
+  media: PostMedia[]
 }
 
-function Post({id, uid, username, type, status, title, timestamp, content, images}: PostProps) {
+function Post({id, uid, username, type, status, title, timestamp, content, media}: PostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   return(
@@ -114,15 +115,7 @@ function Post({id, uid, username, type, status, title, timestamp, content, image
       <CardContent>
         <p className="font-semibold">{title}</p>
         {content}
-        {images.length > 0 && (
-          <div className="flex flex-wrap gap-2 mt-3">
-            {images.map((url) => (
-              <a key={url} href={url} target="_blank" rel="noreferrer">
-                <img src={url} alt="" className="size-24 rounded-lg border object-cover" />
-              </a>
-            ))}
-          </div>
-        )}
+        <PostMediaList media={media} />
       </CardContent>
       <CardFooter className="flex-col gap-2">
         {type === "request" ? (
@@ -174,7 +167,7 @@ export default function Home({loaderData}: Route.ComponentProps) {
       </div>
       <div className="w-full flex flex-col gap-4 items-center justify-center">
         {loaderData.map((post)=>{
-          return <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} status={post.status} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} images={post.images}/>
+          return <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} status={post.status} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} media={post.media}/>
         })}
       </div>
     </>

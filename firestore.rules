@@ -8,15 +8,18 @@ service cloud.firestore {
         && str(d.country, 100) && str(d.phoneNumber, 30);
     }
     // rules can't loop over lists, so each of the 5 slots is checked on its own
-    // keep in sync with the image paths in app/routes/post.tsx and storage.rules
-    function imageAt(d, postId, i) {
-      return d.images.size() <= i
-        || d.images[i] == 'images/' + d.uid + '/posts/' + postId + '/' + string(i);
+    // keep in sync with the media paths in app/routes/post.tsx and storage.rules
+    // mediaTypes[i] says whether the file at mediaPaths[i] is a photo or a video
+    function mediaAt(d, postId, i) {
+      return d.mediaPaths.size() <= i
+        || (d.mediaPaths[i] == 'posts/' + d.uid + '/' + postId + '/' + string(i)
+          && d.mediaTypes[i] in ['image', 'video']);
     }
-    function validImages(d, postId) {
-      return !('images' in d) || (d.images is list && d.images.size() <= 5
-        && imageAt(d, postId, 0) && imageAt(d, postId, 1) && imageAt(d, postId, 2)
-        && imageAt(d, postId, 3) && imageAt(d, postId, 4));
+    function validMedia(d, postId) {
+      return d.mediaPaths is list && d.mediaTypes is list
+        && d.mediaPaths.size() <= 5 && d.mediaTypes.size() == d.mediaPaths.size()
+        && mediaAt(d, postId, 0) && mediaAt(d, postId, 1) && mediaAt(d, postId, 2)
+        && mediaAt(d, postId, 3) && mediaAt(d, postId, 4);
     }
 
     // keep in sync with updateDonation in app/lib/donations.ts
@@ -45,13 +48,13 @@ service cloud.firestore {
     match /posts/{postId} {
       allow read: if true;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid','type','title','content','images','timestamp'])
+        && request.resource.data.keys().hasOnly(['uid','type','title','content','mediaPaths','mediaTypes','timestamp'])
         && request.resource.data.uid == request.auth.uid
         // keep in sync with app/lib/post-types.ts
         && request.resource.data.type in ['exchange', 'donation', 'request']
         && str(request.resource.data.title, 200)
         && str(request.resource.data.content, 5000)
-        && validImages(request.resource.data, postId)
+        && validMedia(request.resource.data, postId)
         && request.resource.data.timestamp == request.time;
       allow update: if signedIn() && (
         (resource.data.uid == request.auth.uid
@@ -121,6 +124,56 @@ service cloud.firestore {
         && resource.data.lastMessageAt + duration.value(2, 's') <= request.time;
     }
 
+    // uploads are limited to 50 files per window of at least a day, counted by the reservation made before them
+    // keep in sync with countUploads in app/lib/upload-limit.ts
+    function startsUploads(d, files) { return d.windowStart == request.time && d.count == files; }
+    function countsUploads(last, d, files) {
+      return (d.windowStart == last.windowStart && d.count == last.count + files && d.count <= 50)
+        || (last.windowStart + duration.value(1, 'd') <= request.time && startsUploads(d, files));
+    }
+
+    // reserves the one chat file this user may upload next, which storage.rules checks; it can't be deleted, as that would reset the count
+    // keep in sync with reserveUpload in app/lib/chat.ts
+    match /chatUploads/{uid} {
+      function validUpload(d) {
+        return d.keys().hasOnly(['to','messageId','windowStart','count'])
+          && d.to is string && d.to != uid
+          // the ids firestore generates
+          && d.messageId is string && d.messageId.matches('[A-Za-z0-9]{20}')
+          && exists(/databases/$(database)/documents/users/$(d.to))
+          && !exists(/databases/$(database)/documents/users/$(d.to)/blocked/$(uid));
+      }
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && validUpload(request.resource.data) && startsUploads(request.resource.data, 1);
+      allow update: if signedIn() && request.auth.uid == uid
+        && validUpload(request.resource.data) && countsUploads(resource.data, request.resource.data, 1);
+    }
+
+    // reserves the one post this user may upload files for next, and how many, in the same way
+    // keep in sync with reserveUploads in app/routes/post.tsx
+    match /postUploads/{uid} {
+      function validUploads(d) {
+        return d.keys().hasOnly(['postId','files','windowStart','count'])
+          && d.postId is string && d.postId.matches('[A-Za-z0-9]{20}')
+          && d.files is int && d.files >= 1 && d.files <= 5;
+      }
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && validUploads(request.resource.data) && startsUploads(request.resource.data, request.resource.data.files);
+      allow update: if signedIn() && request.auth.uid == uid
+        && validUploads(request.resource.data)
+        && countsUploads(resource.data, request.resource.data, request.resource.data.files);
+    }
+
+    // a photo or video is uploaded before its message, at a path named by the message,
+    // see chatMediaPath in app/lib/chat.ts and storage.rules
+    function validChatMedia(d, messageId) {
+      return (!('mediaPath' in d) && !('mediaType' in d))
+        || (d.mediaPath == 'chats/' + d.from + '/' + d.to + '/' + messageId
+          && d.mediaType in ['image', 'video']);
+    }
+
     match /chats/{messageId} {
       allow read: if signedIn()
         // two separate equalities (not `in [from, to]`) so both the
@@ -128,7 +181,7 @@ service cloud.firestore {
         && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
       // getAfter on rateLimits only passes if it was updated in this same batch
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['chatId','content','from','to','timestamp'])
+        && request.resource.data.keys().hasOnly(['chatId','content','from','to','timestamp','mediaPath','mediaType'])
         && request.resource.data.from == request.auth.uid
         && request.resource.data.to != request.auth.uid
         && exists(/databases/$(database)/documents/users/$(request.resource.data.to))
@@ -137,7 +190,10 @@ service cloud.firestore {
         && request.resource.data.chatId == (request.resource.data.from < request.resource.data.to
              ? request.resource.data.from + request.resource.data.to
              : request.resource.data.to + request.resource.data.from)
-        && str(request.resource.data.content, 2000)
+        // the text can be left empty when a photo or video is attached
+        && request.resource.data.content is string && request.resource.data.content.size() <= 2000
+        && (request.resource.data.content.size() > 0 || 'mediaPath' in request.resource.data)
+        && validChatMedia(request.resource.data, messageId)
         && request.resource.data.timestamp == request.time;
     }
 

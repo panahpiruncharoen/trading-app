@@ -3,8 +3,11 @@ import { NavLink, useFetcher, useSearchParams } from "react-router";
 import { redirect } from "react-router";
 import { useContext, useEffect, useRef, useState } from "react";
 import { UserContext } from "~/lib/context"
-import { getChatId, groupBySender, sendMessage, type Message } from "~/lib/chat"
-import { auth, db } from "~/lib/firebase"
+import { getChatId, groupBySender, previewOf, sendMessage, type Message } from "~/lib/chat"
+import { compressMedia, mediaProblem, mediaTypeOf } from "~/lib/media"
+import { auth, db, storage } from "~/lib/firebase"
+import { getDownloadURL, ref } from "firebase/storage"
+import { Paperclip, X } from "lucide-react"
 import {
   collection,
   doc,
@@ -58,14 +61,20 @@ export async function clientAction({
   }
   const formData = await request.formData();
   const content = String(formData.get("content") ?? "").trim();
-  if (!params.uid || !content) {
+  const media = formData.get("media")
+  const file = media instanceof File && media.size > 0 ? media : null
+  if (!params.uid || (!content && !file)) {
     return { error: null }
   }
+  const problem = file && mediaProblem(file)
+  if (problem) {
+    return { error: problem }
+  }
   try {
-    await sendMessage(db, user.uid, params.uid, content)
+    await sendMessage(db, user.uid, params.uid, content, file ? { storage, file } : undefined)
   } catch (error) {
     console.error(error)
-    return { error: "Message not sent. You may be sending messages too quickly, or this user isn't accepting messages from you" }
+    return { error: "Message not sent. You may be sending messages too quickly, have sent too many photos and videos today, or this user isn't accepting messages from you" }
   }
   return { error: null }
 }
@@ -99,6 +108,7 @@ function useMessages(uid: string | undefined) {
             from: data.from,
             to: data.to,
             timestamp: data.timestamp?.toDate() ?? new Date(),
+            ...(data.mediaPath && { media: { path: data.mediaPath, type: data.mediaType } }),
           })
         }
         const messages = [...new Map([...sent, ...received]).values()]
@@ -161,12 +171,112 @@ function Conversations({uid, messages, partnerUid}: {uid: string, messages: Mess
           >
             <p className="font-semibold">{names[partner] ?? "..."}</p>
             <p className="text-sm text-muted-foreground truncate">
-              {message.from === uid ? "You: " : ""}{message.content}
+              {message.from === uid ? "You: " : ""}{previewOf(message)}
             </p>
           </NavLink>
         ))}
       </CardContent>
     </Card>
+  )
+}
+
+// download urls don't change, so each one is only looked up once per visit
+const mediaUrls = new Map<string, Promise<string>>()
+
+function useMediaUrl(path: string) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let current = true
+    if (!mediaUrls.has(path)) mediaUrls.set(path, getDownloadURL(ref(storage, path)))
+    mediaUrls.get(path)!.then(
+      (url) => current && setUrl(url),
+      (error) => {
+        console.error(error)
+        // let a later visit try again
+        mediaUrls.delete(path)
+        if (current) setFailed(true)
+      })
+    return () => { current = false }
+  }, [path])
+  return { url, failed }
+}
+
+function ChatMedia({ media }: { media: NonNullable<Message["media"]> }) {
+  const { url, failed } = useMediaUrl(media.path)
+  if (failed) {
+    return <p className="text-sm text-muted-foreground italic">This {media.type === "video" ? "video" : "photo"} is no longer available</p>
+  }
+  if (!url) {
+    return <div className="h-48 w-64 animate-pulse rounded-2xl bg-muted" />
+  }
+  return media.type === "video" ? (
+    <video src={url} controls playsInline preload="metadata" className="max-h-72 max-w-full rounded-2xl bg-black" />
+  ) : (
+    <a href={url} target="_blank" rel="noreferrer">
+      <img src={url} alt="Photo sent in chat" className="max-h-72 max-w-full rounded-2xl object-contain" />
+    </a>
+  )
+}
+
+// a photo or video picked for the next message, shrunk before it is sent
+type Attachment = { file: File, url: string } | { compressing: number } | null
+
+function useAttachment() {
+  const [attachment, setAttachment] = useState<Attachment>(null)
+  const [error, setError] = useState<string | null>(null)
+  const abort = useRef<AbortController | null>(null)
+
+  // object urls hold the file in memory until revoked
+  useEffect(() => {
+    if (attachment && "url" in attachment) {
+      return () => URL.revokeObjectURL(attachment.url)
+    }
+  }, [attachment])
+  useEffect(() => () => abort.current?.abort(), [])
+
+  async function pick(file: File) {
+    abort.current?.abort()
+    const controller = new AbortController()
+    abort.current = controller
+    setError(null)
+    setAttachment({ compressing: 0 })
+    try {
+      const compressed = await compressMedia(file, (done) => {
+        if (!controller.signal.aborted) setAttachment({ compressing: done })
+      }, controller.signal)
+      if (!controller.signal.aborted) setAttachment({ file: compressed, url: URL.createObjectURL(compressed) })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      setAttachment(null)
+      setError(error instanceof Error ? error.message : "This file can't be sent")
+    }
+  }
+
+  function clear() {
+    abort.current?.abort()
+    abort.current = null
+    setAttachment(null)
+    setError(null)
+  }
+
+  return { attachment, error, pick, clear }
+}
+
+function AttachmentPreview({ attachment, onRemove }: { attachment: NonNullable<Attachment>, onRemove: () => void }) {
+  return (
+    <div className="flex w-full items-center gap-2">
+      {"compressing" in attachment ? (
+        <p className="text-sm text-muted-foreground">Compressing... {Math.round(attachment.compressing * 100)}%. Keep this tab open</p>
+      ) : mediaTypeOf(attachment.file.type) === "video" ? (
+        <video src={attachment.url} muted playsInline className="h-20 rounded-lg bg-black" />
+      ) : (
+        <img src={attachment.url} alt="Photo to send" className="h-20 rounded-lg object-cover" />
+      )}
+      <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove attachment" onClick={onRemove}>
+        <X />
+      </Button>
+    </div>
   )
 }
 
@@ -181,6 +291,9 @@ type ConversationProps = {
 function Conversation({uid, partnerUid, partnerName, messages, onOpenDonation}: ConversationProps) {
   const fetcher = useFetcher<typeof clientAction>()
   const formRef = useRef<HTMLFormElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const { attachment, error: attachmentError, pick, clear } = useAttachment()
+  const ready = attachment && "file" in attachment ? attachment : null
   const bottomRef = useRef<HTMLDivElement>(null)
   const chatId = getChatId(uid, partnerUid)
   const conversation = messages.filter((message) => message.chatId === chatId)
@@ -189,8 +302,16 @@ function Conversation({uid, partnerUid, partnerName, messages, onOpenDonation}: 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data && !fetcher.data.error) {
       formRef.current?.reset()
+      clear()
     }
   }, [fetcher.state, fetcher.data])
+
+  function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    if (ready) formData.set("media", ready.file)
+    fetcher.submit(formData, { method: "post", encType: "multipart/form-data" })
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" })
@@ -215,7 +336,8 @@ function Conversation({uid, partnerUid, partnerName, messages, onOpenDonation}: 
             <BubbleGroup key={group[0].id}>
               {group.map((message) => (
                 <Bubble key={message.id} align={align} variant={isMine ? "default" : "secondary"}>
-                  <BubbleContent className="whitespace-pre-wrap">{message.content}</BubbleContent>
+                  {message.media && <ChatMedia media={message.media} />}
+                  {message.content && <BubbleContent className="whitespace-pre-wrap">{message.content}</BubbleContent>}
                 </Bubble>
               ))}
               <p className={`text-xs text-muted-foreground ${isMine ? "self-end" : ""}`}>
@@ -227,11 +349,36 @@ function Conversation({uid, partnerUid, partnerName, messages, onOpenDonation}: 
         <div ref={bottomRef} />
       </CardContent>
       <CardFooter className="flex-col gap-2">
-        <fetcher.Form method="post" ref={formRef} className="flex w-full gap-2">
-          <Input type="text" name="content" placeholder="Type a message..." autoComplete="off" required />
-          <Button type="submit" disabled={fetcher.state !== "idle"}>Send</Button>
+        {attachment && <AttachmentPreview attachment={attachment} onRemove={clear} />}
+        <fetcher.Form method="post" ref={formRef} onSubmit={onSubmit} className="flex w-full gap-2">
+          <Input type="text" name="content" placeholder="Type a message..." autoComplete="off" required={!ready} />
+          {/* no name, so the original file is never sent; the compressed one is added in onSubmit */}
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/*,video/*"
+            aria-label="Photo or video"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0]
+              // cleared so picking the same file again still fires onChange
+              event.currentTarget.value = ""
+              if (file) pick(file)
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label="Attach a photo or video"
+            disabled={fetcher.state !== "idle"}
+            onClick={() => fileInput.current?.click()}
+          >
+            <Paperclip />
+          </Button>
+          <Button type="submit" disabled={fetcher.state !== "idle" || (!!attachment && !ready)}>Send</Button>
         </fetcher.Form>
-        {fetcher.data?.error}
+        {attachmentError ?? fetcher.data?.error}
       </CardFooter>
     </Card>
   )
