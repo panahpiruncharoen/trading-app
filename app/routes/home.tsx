@@ -1,11 +1,12 @@
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, Timestamp, where } from "firebase/firestore";
-import { auth, db } from "~/lib/firebase"
-import { getPostMedia, type PostMedia } from "~/lib/images"
+import { auth } from "~/lib/firebase"
+import { createFeed, type Feed } from "~/lib/feed"
+import type { PostMedia } from "~/lib/images"
 import { PostMediaList } from "~/components/post-media"
-import { useContext } from "react";
+import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { UserContext } from "~/lib/context"
 import type { Route } from "./+types/home";
 import { NavLink, useNavigate } from "react-router";
+import { LoaderCircle } from "lucide-react"
 import { LogoutButton } from "~/components/logout-button"
 import { Button } from "~/components/ui/button"
 import { Field } from "~/components/ui/field"
@@ -22,7 +23,7 @@ import {
 } from "~/components/ui/card"
 import { getPostType } from "~/lib/post-types"
 import { GiftButton } from "~/components/donations"
-import { fromSnapshot, getRequestStatus, isClosed, type RequestStatus } from "~/lib/donations"
+import type { RequestStatus } from "~/lib/donations"
 
 
 export function meta({}: Route.MetaArgs) {
@@ -32,54 +33,11 @@ export function meta({}: Route.MetaArgs) {
   ];
 }
 
-// requests you already have an open gift for; you follow those from your donations instead
-async function getGiftedPostIds(uid: string) {
-  const gifts = await getDocs(query(collection(db, "donations"), where("giverUid", "==", uid)))
-  return new Set(gifts.docs.map(fromSnapshot)
-    .filter((donation) => !isClosed(donation.status))
-    .map((donation) => donation.postId))
-}
-
 export async function clientLoader() {
   await auth.authStateReady()
-  const uid = auth.currentUser?.uid
-  // newest posts only, so the page never loads the whole collection
-  const [posts, gifted] = await Promise.all([
-    getDocs(query(collection(db, "posts"), orderBy("timestamp", "desc"), limit(20))),
-    uid ? getGiftedPostIds(uid) : new Set<string>(),
-  ])
-  // each author is looked up once, even if they wrote several posts
-  const usernames = new Map<string, Promise<string>>()
-  function getUsername(uid: string) {
-    if (!usernames.has(uid)) {
-      usernames.set(uid, getDoc(doc(db, "users", uid)).then((author) =>
-        `${author.data()?.firstName ?? ""} ${author.data()?.lastName ?? ""}`.trim()))
-    }
-    return usernames.get(uid)!
-  }
-  // your own posts are on your profile page instead; requests that are reserved for someone's
-  // accepted gift or already completed take no more offers, so nobody sees them here
-  const otherPosts = posts.docs.filter((post) => post.data().uid !== uid
-    && getRequestStatus(post.data()) === "open"
-    && !gifted.has(post.id))
-  return Promise.all(otherPosts.map(async (post)=>{
-    const data = post.data()
-    // posts always have mediaPaths and mediaTypes, the defaults only keep a malformed one from breaking the page
-    const media = await getPostMedia(data.mediaPaths, data.mediaTypes)
-    // users can only be read when signed in, see firestore.rules
-    const username = auth.currentUser ? await getUsername(data.uid) : "Member"
-    return {
-      id: post.id,
-      uid: data.uid as string,
-      type: data.type as string | undefined,
-      status: getRequestStatus(data),
-      title: data.title as string,
-      content: data.content as string,
-      timestamp: data.timestamp as Timestamp,
-      media,
-      username,
-    }
-  }))
+  const feed = createFeed(auth.currentUser?.uid)
+  await feed.loadMore()
+  return feed
 }
 
 type PostProps = {
@@ -132,6 +90,52 @@ function Post({id, uid, username, type, status, title, timestamp, content, media
     </Card>
   )
 }
+
+// how far below the screen the end of the list can be when the next batch starts loading
+const LOAD_AHEAD = "600px"
+
+function PostFeed({ feed }: { feed: Feed }) {
+  const state = useSyncExternalStore(feed.subscribe, feed.getState, feed.getState)
+  const { posts, status } = state
+  const endRef = useRef<HTMLDivElement>(null)
+
+  // observing again after every batch reports the end's position again, so loading continues
+  // when a batch was too short to push it off the screen
+  // after an error only the retry button loads more
+  useEffect(() => {
+    if (state.status !== "idle" || !endRef.current) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.at(-1)?.isIntersecting) feed.loadMore()
+    }, { rootMargin: `0px 0px ${LOAD_AHEAD} 0px` })
+    observer.observe(endRef.current)
+    return () => observer.disconnect()
+  }, [feed, state])
+
+  return (
+    <div className="w-full flex flex-col gap-4 items-center justify-center">
+      {posts.map((post) => (
+        <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} status={post.status} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} media={post.media}/>
+      ))}
+      <div ref={endRef} />
+      {status === "loading" && (
+        <div role="status" className="flex items-center gap-2 pb-4 text-sm text-muted-foreground">
+          <LoaderCircle className="size-4 animate-spin" aria-hidden />
+          Loading posts...
+        </div>
+      )}
+      {status === "error" && (
+        <div role="alert" className="flex flex-col items-center gap-2 pb-4">
+          <p className="text-sm text-destructive">Could not load posts. Check your connection and try again</p>
+          <Button type="button" variant="outline" onClick={() => feed.loadMore()}>Retry</Button>
+        </div>
+      )}
+      {status === "done" && posts.length === 0 && (
+        <p className="text-sm text-muted-foreground">No posts yet</p>
+      )}
+    </div>
+  )
+}
+
 export default function Home({loaderData}: Route.ComponentProps) {
   const {user, loading} = useContext(UserContext)
   const navigate = useNavigate()
@@ -165,11 +169,7 @@ export default function Home({loaderData}: Route.ComponentProps) {
           )}
         </Field>
       </div>
-      <div className="w-full flex flex-col gap-4 items-center justify-center">
-        {loaderData.map((post)=>{
-          return <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} status={post.status} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} media={post.media}/>
-        })}
-      </div>
+      <PostFeed feed={loaderData} />
     </>
   );
 

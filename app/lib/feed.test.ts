@@ -1,0 +1,136 @@
+import { beforeEach, expect, it, vi } from "vitest"
+import { getDoc, getDocsFromServer } from "firebase/firestore"
+import { BATCH_SIZE, createFeed } from "~/lib/feed"
+
+vi.mock("~/lib/firebase", () => ({ db: {} }))
+vi.mock("~/lib/images", () => ({ getPostMedia: async () => [] }))
+vi.mock("firebase/firestore", () => ({
+  // queries keep their collection and cursor, so the fake server below can answer them
+  collection: (_db: unknown, name: string) => name,
+  doc: (_db: unknown, ...path: string[]) => path.join("/"),
+  getDoc: vi.fn(),
+  getDocsFromServer: vi.fn(),
+  limit: () => null,
+  orderBy: () => null,
+  startAfter: (cursor: { id: string }) => ({ after: cursor.id }),
+  query: (name: string, ...parts: unknown[]) => ({
+    name,
+    after: (parts.find((part) => part && typeof part === "object" && "after" in part) as { after: string } | undefined)?.after,
+  }),
+  where: () => null,
+}))
+
+type Query = { name: string, after?: string }
+type Post = { id: string, uid: string }
+
+let stored: Post[]
+
+function makePosts(count: number, uid = "alice"): Post[] {
+  return Array.from({ length: count }, (_, i) => ({ id: `${uid}${i}`, uid }))
+}
+
+function snapshot(posts: Post[]) {
+  return { docs: posts.map(({ id, uid }) => ({ id, data: () => ({ uid, title: id }) })) }
+}
+
+function queries(name: string) {
+  return vi.mocked(getDocsFromServer).mock.calls.map(([q]) => q as unknown as Query).filter((q) => q.name === name)
+}
+
+function ids(feed: ReturnType<typeof createFeed>) {
+  return feed.getState().posts.map((post) => post.id)
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  stored = []
+  vi.mocked(getDoc).mockImplementation(async () => ({ data: () => ({ firstName: "Alice" }) }) as never)
+  vi.mocked(getDocsFromServer).mockImplementation(async (q) => {
+    const { name, after } = q as unknown as Query
+    if (name !== "posts") return snapshot([]) as never
+    const start = after ? stored.findIndex((post) => post.id === after) + 1 : 0
+    return snapshot(stored.slice(start, start + BATCH_SIZE)) as never
+  })
+})
+
+it("loads batches in order until there are none left, then stops reading", async () => {
+  stored = makePosts(BATCH_SIZE * 2 + 5)
+  const feed = createFeed("me")
+  await feed.loadMore()
+  expect(ids(feed)).toEqual(stored.slice(0, BATCH_SIZE).map((post) => post.id))
+  expect(feed.getState().status).toBe("idle")
+  await feed.loadMore()
+  await feed.loadMore()
+  expect(ids(feed)).toEqual(stored.map((post) => post.id))
+  expect(feed.getState().status).toBe("done")
+  await feed.loadMore()
+  expect(queries("posts")).toHaveLength(3)
+})
+
+it("reads your gifts and each author once for all batches", async () => {
+  stored = makePosts(BATCH_SIZE + 1)
+  const feed = createFeed("me")
+  await feed.loadMore()
+  await feed.loadMore()
+  expect(queries("donations")).toHaveLength(1)
+  expect(getDoc).toHaveBeenCalledTimes(1)
+})
+
+it("makes one request when asked several times at once", async () => {
+  stored = makePosts(BATCH_SIZE + 1)
+  const feed = createFeed()
+  await Promise.all([feed.loadMore(), feed.loadMore(), feed.loadMore()])
+  expect(queries("posts")).toHaveLength(1)
+  expect(ids(feed)).toHaveLength(BATCH_SIZE)
+})
+
+it("never shows the same post twice", async () => {
+  const first = makePosts(BATCH_SIZE)
+  vi.mocked(getDocsFromServer)
+    .mockResolvedValueOnce(snapshot(first) as never)
+    .mockResolvedValueOnce(snapshot([first[BATCH_SIZE - 1], { id: "new", uid: "bob" }]) as never)
+  const feed = createFeed()
+  await feed.loadMore()
+  await feed.loadMore()
+  expect(ids(feed)).toEqual([...first.map((post) => post.id), "new"])
+})
+
+it("moves past a batch that is entirely hidden", async () => {
+  stored = [...makePosts(BATCH_SIZE, "me"), { id: "visible", uid: "alice" }]
+  const feed = createFeed("me")
+  await feed.loadMore()
+  expect(feed.getState()).toEqual({ posts: [], status: "idle" })
+  await feed.loadMore()
+  expect(ids(feed)).toEqual(["visible"])
+})
+
+it("is done and empty when there are no posts", async () => {
+  const feed = createFeed()
+  await feed.loadMore()
+  expect(feed.getState()).toEqual({ posts: [], status: "done" })
+})
+
+it("keeps the loaded posts after an error and retries the same batch", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  stored = makePosts(BATCH_SIZE + 1)
+  const feed = createFeed("me")
+  await feed.loadMore()
+  vi.mocked(getDocsFromServer).mockRejectedValueOnce(new Error("offline"))
+  await feed.loadMore()
+  expect(feed.getState().status).toBe("error")
+  expect(ids(feed)).toHaveLength(BATCH_SIZE)
+  await feed.loadMore()
+  expect(ids(feed)).toEqual(stored.map((post) => post.id))
+  expect(feed.getState().status).toBe("done")
+})
+
+it("looks an author up again when the lookup failed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  stored = makePosts(1)
+  vi.mocked(getDoc).mockRejectedValueOnce(new Error("offline"))
+  const feed = createFeed("me")
+  await feed.loadMore()
+  expect(feed.getState().status).toBe("error")
+  await feed.loadMore()
+  expect(feed.getState().posts[0].username).toBe("Alice")
+})

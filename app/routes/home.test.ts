@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest"
-import { getDoc, getDocs } from "firebase/firestore"
+import { getDoc, getDocsFromServer } from "firebase/firestore"
 import { clientLoader } from "~/routes/home"
 
 const auth = vi.hoisted(() => ({ authStateReady: async () => {}, currentUser: null as { uid: string } | null }))
@@ -9,13 +9,14 @@ vi.mock("~/lib/images", () => ({
   getPostMedia: async (paths: string[] = [], types: string[] = []) => paths.map((path, i) => ({ url: `url:${path}`, type: types[i] ?? "image" })),
 }))
 vi.mock("firebase/firestore", () => ({
-  // each query is reduced to its collection's name, so getDocs can answer per collection
+  // each query is reduced to its collection's name, so getDocsFromServer can answer per collection
   collection: (_db: unknown, name: string) => name,
   doc: (_db: unknown, ...path: string[]) => path.join("/"),
   getDoc: vi.fn(),
-  getDocs: vi.fn(),
+  getDocsFromServer: vi.fn(),
   limit: vi.fn(),
   orderBy: vi.fn(),
+  startAfter: vi.fn(),
   query: (name: string) => name,
   where: vi.fn(),
 }))
@@ -23,6 +24,10 @@ vi.mock("firebase/firestore", () => ({
 const names: Record<string, Record<string, string>> = {
   "users/alice": { firstName: "Alice", lastName: "Smith" },
   "users/bob": { firstName: "Bob" },
+}
+
+async function loadPosts() {
+  return (await clientLoader()).getState().posts
 }
 
 function posts(...uids: string[]) {
@@ -35,7 +40,7 @@ function snapshot(docs: { id: string, data: Record<string, unknown> }[]) {
 
 // the posts query and the signed in user's own gifts
 function serve(postResult: unknown, gifts: { postId: string, status: string }[] = []) {
-  vi.mocked(getDocs).mockImplementation(async (name) => (name as unknown as string) === "posts"
+  vi.mocked(getDocsFromServer).mockImplementation(async (name) => (name as unknown as string) === "posts"
     ? postResult as never
     : snapshot(gifts.map((gift, i) => ({ id: `g${i}`, data: { ...gift, giverUid: "me" } }))) as never)
 }
@@ -48,7 +53,7 @@ beforeEach(() => {
 
 it("hides your own posts and adds each author's name and the image urls", async () => {
   serve(posts("alice", "me", "bob") as never)
-  expect(await clientLoader()).toEqual([
+  expect(await loadPosts()).toEqual([
     { id: "p0", uid: "alice", status: "open", title: "post 0", media: [{ url: "url:posts/alice/0/0", type: "image" }], username: "Alice Smith" },
     { id: "p2", uid: "bob", status: "open", title: "post 2", media: [{ url: "url:posts/bob/2/0", type: "image" }], username: "Bob" },
   ])
@@ -56,14 +61,14 @@ it("hides your own posts and adds each author's name and the image urls", async 
 
 it("looks up each author once", async () => {
   serve(posts("alice", "alice", "bob") as never)
-  await clientLoader()
+  await loadPosts()
   expect(vi.mocked(getDoc).mock.calls.map(([path]) => path)).toEqual(["users/alice", "users/bob"])
 })
 
 it("shows signed out visitors every post without reading any profiles", async () => {
   auth.currentUser = null
   serve(posts("alice", "bob") as never)
-  const result = await clientLoader()
+  const result = await loadPosts()
   expect(result.map((post) => post.username)).toEqual(["Member", "Member"])
   expect(getDoc).not.toHaveBeenCalled()
 })
@@ -74,12 +79,12 @@ it("hides requests that are reserved for an accepted gift or already completed",
     { id: "reserved", data: { uid: "alice", type: "request", title: "b", status: "reserved", reservedBy: "reserved_bob_0" } },
     { id: "completed", data: { uid: "alice", type: "request", title: "c", status: "completed", completedBy: "completed_bob_0" } },
   ]))
-  expect((await clientLoader()).map((post) => post.id)).toEqual(["open"])
+  expect((await loadPosts()).map((post) => post.id)).toEqual(["open"])
 })
 
 it("hides requests you already have an open gift for, but not ones whose gift was closed", async () => {
   serve(snapshot(["requested", "accepted", "disputed", "rejected", "cancelled", "other"].map((id) =>
     ({ id, data: { uid: "alice", type: "request", title: id } }))),
     ["requested", "accepted", "disputed", "rejected", "cancelled"].map((status) => ({ postId: status, status })))
-  expect((await clientLoader()).map((post) => post.id)).toEqual(["rejected", "cancelled", "other"])
+  expect((await loadPosts()).map((post) => post.id)).toEqual(["rejected", "cancelled", "other"])
 })
