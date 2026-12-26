@@ -39,15 +39,60 @@ test.describe("home feed", () => {
     }
   })
 
-  test("only loads the 20 newest posts", async ({ page }) => {
+  test("loads 20 posts at a time while scrolling, without repeats, until there are none left", async ({ page }) => {
     const alice = await createUser("Alice", "Smith")
-    for (let i = 0; i < 21; i++) {
-      await createPost(alice, `p${i}`, { title: `Post ${i}`, content: "x", at: new Date(Date.UTC(2026, 10, 1, 0, i)) })
+    for (let i = 0; i < 45; i++) {
+      // several posts share a timestamp, also across the edge of a batch
+      await createPost(alice, `p${i}`, { title: `Post ${i}`, content: "x", at: new Date(Date.UTC(2026, 10, 1, 0, Math.floor(i / 10))) })
     }
     await page.goto("/")
-    await expect(page.locator("[data-slot=card]")).toHaveCount(20)
-    await expect(page.getByText("Post 20", { exact: true })).toBeVisible()
+    const cards = page.locator("[data-slot=card]")
+    await expect(cards).toHaveCount(20)
     await expect(page.getByText("Post 0", { exact: true })).toBeHidden()
+
+    await cards.last().scrollIntoViewIfNeeded()
+    await expect(cards).toHaveCount(40)
+    await cards.last().scrollIntoViewIfNeeded()
+    await expect(cards).toHaveCount(45)
+    await expect(page.getByRole("status")).toBeHidden()
+
+    const titles = await page.locator("[data-slot=card-content] p.font-semibold").allTextContents()
+    expect(new Set(titles).size).toBe(45)
+    const minutes = titles.map((title) => Math.floor(Number(title.replace("Post ", "")) / 10))
+    expect(minutes).toEqual([...minutes].sort((a, b) => b - a))
+  })
+
+  test("keeps loading when a whole batch is hidden from you", async ({ page }) => {
+    const alice = await createUser("Alice", "Smith")
+    const bob = await createUser("Bob", "Jones")
+    await createPost(alice, "old", { title: "Rice", content: "x", at: new Date(Date.UTC(2026, 9, 1)) })
+    for (let i = 0; i < 20; i++) {
+      await createPost(bob, `p${i}`, { title: `Post ${i}`, content: "x", at: new Date(Date.UTC(2026, 10, 1, 0, i)) })
+    }
+    await login(page, bob)
+    await expect(page.locator("[data-slot=card]")).toHaveCount(1)
+    await expect(card(page, "Rice")).toBeVisible()
+  })
+
+  test("says when there are no posts", async ({ page }) => {
+    await page.goto("/")
+    await expect(page.getByText("No posts yet")).toBeVisible()
+  })
+
+  test("offers a retry when posts can't be loaded", async ({ page }) => {
+    // firestore can take 10 seconds to decide it is offline
+    test.setTimeout(60_000)
+    const alice = await createUser("Alice", "Smith")
+    await createPost(alice, "p1", { title: "Rice", content: "2 bags of rice" })
+    await page.route("**/google.firestore.v1.Firestore/**", (route) => route.abort())
+    await page.goto("/")
+    const retry = page.getByRole("button", { name: "Retry" })
+    await expect(retry).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText("No posts yet")).toBeHidden()
+    await page.unroute("**/google.firestore.v1.Firestore/**")
+    await retry.click()
+    await expect(card(page, "Rice")).toBeVisible()
+    await expect(retry).toBeHidden()
   })
 
   test("links an author's name to their profile", async ({ page }) => {
