@@ -5,7 +5,8 @@ import {
   getDonationId,
   getLatest,
   getTransition,
-  isVisible,
+  getSection,
+  nextSectionChange,
   partnerOf,
   VISIBLE_AFTER_CLOSING_MS,
   type Donation,
@@ -98,22 +99,50 @@ describe("getAllowedActions", () => {
   })
 })
 
-describe("isVisible", () => {
+describe("getSection", () => {
+  const now = Date.UTC(2026, 0, 10)
+  const closed = (status: Donation["status"], ago: number) => donation({ status, closedAt: new Date(now - ago) })
+
+  it("keeps open donations active however old they are", () => {
+    expect(getSection(donation({ status: "requested", updatedAt: new Date(0) }), now)).toBe("active")
+    expect(getSection(donation({ status: "accepted", updatedAt: new Date(0) }), now)).toBe("active")
+    expect(getSection(donation({ status: "disputed" }), now)).toBe("active")
+  })
+
+  it("lists a closed donation as inactive for 3 days, then in history", () => {
+    for (const status of ["rejected", "inactive"] as const) {
+      expect(getSection(closed(status, VISIBLE_AFTER_CLOSING_MS - 1), now)).toBe("inactive")
+      expect(getSection(closed(status, VISIBLE_AFTER_CLOSING_MS), now)).toBe("history")
+    }
+  })
+
+  it("moves a cancelled or completed donation to history straight away", () => {
+    for (const status of ["cancelled", "completed"] as const) {
+      expect(getSection(closed(status, 0), now)).toBe("history")
+      expect(getSection(donation({ status, closedAt: null }), now)).toBe("history")
+    }
+  })
+
+  it("treats a just-closed donation without closedAt yet as inactive", () => {
+    expect(getSection(donation({ status: "rejected", closedAt: null }), now)).toBe("inactive")
+  })
+})
+
+describe("nextSectionChange", () => {
   const now = Date.UTC(2026, 0, 10)
 
-  it("always shows open donations", () => {
-    expect(isVisible(donation({ status: "accepted", updatedAt: new Date(0) }), now)).toBe(true)
-    expect(isVisible(donation({ status: "disputed" }), now)).toBe(true)
+  it("is when the earliest inactive donation reaches 3 days", () => {
+    const donations = [
+      donation({ status: "inactive", closedAt: new Date(now - 1000) }),
+      donation({ status: "rejected", closedAt: new Date(now - 5000) }),
+      donation({ status: "cancelled", closedAt: new Date(now - 9000) }),
+      donation({ status: "accepted" }),
+    ]
+    expect(nextSectionChange(donations, now)).toBe(now - 5000 + VISIBLE_AFTER_CLOSING_MS)
   })
 
-  it("treats an inactive offer as closed", () => {
-    expect(isVisible(donation({ status: "inactive", closedAt: new Date(now - VISIBLE_AFTER_CLOSING_MS) }), now)).toBe(false)
-  })
-
-  it("shows a closed donation for 3 days after it closed", () => {
-    const closed = (ago: number) => donation({ status: "completed", closedAt: new Date(now - ago) })
-    expect(isVisible(closed(VISIBLE_AFTER_CLOSING_MS - 1), now)).toBe(true)
-    expect(isVisible(closed(VISIBLE_AFTER_CLOSING_MS), now)).toBe(false)
+  it("is null when nothing is inactive", () => {
+    expect(nextSectionChange([donation({ status: "accepted" }), donation({ status: "cancelled", closedAt: new Date(now) })], now)).toBeNull()
   })
 })
 

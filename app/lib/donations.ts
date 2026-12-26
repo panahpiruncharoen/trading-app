@@ -51,13 +51,28 @@ export function isClosed(status: DonationStatus) {
   return CLOSED.includes(status)
 }
 
-// closed donations stay in the active list for 3 days after the server stamps closedAt,
-// then drop out; the document itself is kept as history
+// where a donation is listed; each donation is in exactly one section at a time
+// - active: still underway (requested, accepted, disputed)
+// - inactive: rejected or inactive less than 3 days ago, on the exchanges page
+// - history: cancelled and completed ones straight away, and every other closed one after those 3 days
+export type DonationSection = "active" | "inactive" | "history"
+
 export const VISIBLE_AFTER_CLOSING_MS = 3 * 24 * 60 * 60 * 1000
 
-export function isVisible(donation: Donation, now = Date.now()) {
-  if (!isClosed(donation.status) || !donation.closedAt) return true
-  return donation.closedAt.getTime() + VISIBLE_AFTER_CLOSING_MS > now
+export function getSection(donation: Donation, now = Date.now()): DonationSection {
+  if (!isClosed(donation.status)) return "active"
+  if (donation.status === "cancelled" || donation.status === "completed") return "history"
+  // closedAt is only missing for a moment, before the server's timestamp is estimated
+  if (!donation.closedAt) return "inactive"
+  return donation.closedAt.getTime() + VISIBLE_AFTER_CLOSING_MS > now ? "inactive" : "history"
+}
+
+// when the next inactive donation moves to history, so a page left open can follow it
+export function nextSectionChange(donations: Donation[], now = Date.now()) {
+  const times = donations
+    .filter((donation) => getSection(donation, now) === "inactive" && donation.closedAt)
+    .map((donation) => donation.closedAt!.getTime() + VISIBLE_AFTER_CLOSING_MS)
+  return times.length > 0 ? Math.min(...times) : null
 }
 
 // one id per attempt, so the rules can tell whether the previous attempt is closed

@@ -70,6 +70,12 @@ test("a gift goes from offer to completed, with both sides confirming", async ({
   await expect(dialog(page)).toContainText("Completed")
   await expect(step(page, "received")).toHaveAttribute("data-state", "done")
   await expect(step(page, "completed")).toHaveAttribute("data-state", "done")
+
+  // a completed donation goes straight to history
+  await page.goto("/history")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toContainText("Completed")
+  await page.goto("/exchanges")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toHaveCount(0)
 })
 
 test("a completed request takes no more offers from anyone", async ({ page, browser }) => {
@@ -198,8 +204,11 @@ test("blocking the requester cancels the open donation", async ({ page }) => {
   await page.goto(`/profile/${bob.uid}`)
   await page.getByRole("button", { name: "Block" }).click()
   await expect(page.getByRole("button", { name: "Unblock" })).toBeVisible()
-  await page.goto("/exchanges")
+  // a cancelled donation goes straight to history
+  await page.goto("/history")
   await expect(page.getByRole("button", { name: /Blankets/ })).toContainText("Cancelled")
+  await page.goto("/exchanges")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toHaveCount(0)
 })
 
 test("can't gift someone who blocked you", async ({ page }) => {

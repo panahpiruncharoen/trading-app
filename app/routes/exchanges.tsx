@@ -5,7 +5,7 @@ import { redirect, Form } from "react-router";
 import { auth } from "~/lib/firebase"
 import { UserContext } from "~/lib/context"
 import { LogoutButton } from "~/components/logout-button"
-import { DonationDialog, DonationList } from "~/components/donations"
+import { DonationDialog, DonationList, useDonationSections } from "~/components/donations"
 import { Button } from "~/components/ui/button"
 import {
   Card,
@@ -34,15 +34,16 @@ export function meta({}: Route.MetaArgs) {
 
 function Donations({uid}: {uid: string}) {
   const [donationId, setDonationId] = useState<string | null>(null)
+  const { current, section } = useDonationSections(uid)
   return (
     <Card className="w-full max-w-xl">
       <CardHeader>
-        <CardTitle>Donations</CardTitle>
-        <CardDescription>Gifts you're giving or receiving. Closed ones are listed for 3 days.</CardDescription>
+        <CardTitle>Offers</CardTitle>
+        <CardDescription>Gifts you're giving or receiving. Rejected and inactive ones are marked inactive and move to History after 3 days; cancelled and completed ones go there straight away.</CardDescription>
       </CardHeader>
       <CardContent>
-        <DonationList uid={uid} onOpen={setDonationId} empty={
-          <p className="text-sm text-muted-foreground">No active donations. Press Gift on a request post to offer its items.</p>
+        <DonationList uid={uid} donations={current} section={section} onOpen={setDonationId} empty={
+          <p className="text-sm text-muted-foreground">No offers. Press Gift on a request post to offer its items.</p>
         } />
       </CardContent>
       <DonationDialog donationId={donationId} onOpenChange={(open) => !open && setDonationId(null)} />
