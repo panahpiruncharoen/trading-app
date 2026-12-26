@@ -1,4 +1,4 @@
-// photos and videos sent in chat are shrunk in the browser before upload, so they don't fill up storage
+// photos and videos are shrunk in the browser before upload, so they don't fill up storage
 // keep the byte limits in sync with storage.rules
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 export const MAX_VIDEO_BYTES = 20 * 1024 * 1024

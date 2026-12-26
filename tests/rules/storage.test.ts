@@ -33,7 +33,7 @@ function upload(storage: ReturnType<typeof as>, path: string, size = 10, content
   return uploadBytes(ref(storage, path), new Uint8Array(size), { contentType })
 }
 
-describe("post images", () => {
+describe("post media", () => {
   it("can be uploaded by the post's author at index 0 to 4", async () => {
     for (const index of [0, 4]) {
       await assertSucceeds(upload(as("alice"), `posts/alice/p1/${index}`))
@@ -51,7 +51,7 @@ describe("post images", () => {
     await assertFails(upload(env.unauthenticatedContext().storage(), "posts/alice/p1/0"))
   })
 
-  it("must be an image under 5 MB", async () => {
+  it("must be a photo or video, and photos under 5 MB", async () => {
     await assertFails(upload(as("alice"), "posts/alice/p1/0", 10, "text/plain"))
     await assertFails(upload(as("alice"), "posts/alice/p1/1", 5 * 1024 * 1024))
     await assertSucceeds(upload(as("alice"), "posts/alice/p1/2", 5 * 1024 * 1024 - 1))

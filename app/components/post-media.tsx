@@ -1,4 +1,4 @@
-import type { PostMedia } from "~/lib/images"
+import type { PostMedia } from "~/lib/post-media"
 
 // the photos and videos attached to a post
 export function PostMediaList({ media }: { media: PostMedia[] }) {

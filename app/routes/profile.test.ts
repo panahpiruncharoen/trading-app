@@ -9,7 +9,7 @@ const auth = vi.hoisted(() => ({
 }))
 
 vi.mock("~/lib/firebase", () => ({ auth, db: {} }))
-vi.mock("~/lib/images", () => ({
+vi.mock("~/lib/post-media", () => ({
   getPostMedia: async (paths: string[] = [], types: string[] = []) => paths.map((path, i) => ({ url: `url:${path}`, type: types[i] ?? "image" })),
 }))
 vi.mock("firebase/auth", () => ({ updateProfile: vi.fn() }))
@@ -98,7 +98,7 @@ describe("profile clientLoader", () => {
     expect(await load("ghost")).toMatchObject({ firstName: "", lastName: "", country: "", phoneNumber: "", email: "", createdAt: "", posts: [] })
   })
 
-  it("lists posts newest first, with their image urls and defaults for old posts", async () => {
+  it("lists posts newest first, with their media urls and defaults for old posts", async () => {
     vi.mocked(getDocs).mockResolvedValue({ docs: [
       { id: "old", data: () => ({ type: "donation", title: "Old", content: "old", timestamp: timestamp(1000) }) },
       { id: "new", data: () => ({ type: "request", status: "completed", title: "New", content: "new", mediaPaths: ["a/0", "a/1"], mediaTypes: ["image", "video"], timestamp: timestamp(2000) }) },

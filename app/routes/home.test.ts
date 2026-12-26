@@ -5,7 +5,7 @@ import { clientLoader } from "~/routes/home"
 const auth = vi.hoisted(() => ({ authStateReady: async () => {}, currentUser: null as { uid: string } | null }))
 
 vi.mock("~/lib/firebase", () => ({ auth, db: {} }))
-vi.mock("~/lib/images", () => ({
+vi.mock("~/lib/post-media", () => ({
   getPostMedia: async (paths: string[] = [], types: string[] = []) => paths.map((path, i) => ({ url: `url:${path}`, type: types[i] ?? "image" })),
 }))
 vi.mock("firebase/firestore", () => ({
@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.mocked(getDoc).mockImplementation(async (path) => ({ data: () => names[path as unknown as string] }) as never)
 })
 
-it("hides your own posts and adds each author's name and the image urls", async () => {
+it("hides your own posts and adds each author's name and the media urls", async () => {
   serve(posts("alice", "me", "bob") as never)
   expect(await clientLoader()).toEqual([
     { id: "p0", uid: "alice", status: "open", title: "post 0", media: [{ url: "url:posts/alice/0/0", type: "image" }], username: "Alice Smith" },

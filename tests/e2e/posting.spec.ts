@@ -105,7 +105,7 @@ test("rejects an image of 5 MB or more", async ({ page }) => {
   await expect(page).toHaveURL("/post")
 })
 
-test("rejects a file that isn't an image", async ({ page }) => {
+test("rejects a file that isn't a photo or video", async ({ page }) => {
   await fillPost(page, "Donation", "Rice", "2 bags of rice")
   await mediaInput(page).setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hi") }])
   await page.getByRole("button", { name: "Post" }).click()
