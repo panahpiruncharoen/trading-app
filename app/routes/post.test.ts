@@ -119,6 +119,16 @@ describe("post clientAction", () => {
     })
   })
 
+  it("saves the author's location, rounded so it isn't exact", async () => {
+    redirectsTo(await submit({ ...valid, lat: "13.756331", lng: "100.501762" }), "/profile")
+    expect(vi.mocked(setDoc).mock.calls[0][1]).toMatchObject({ location: { lat: 13.76, lng: 100.5, geohash: expect.any(String) } })
+  })
+
+  it.each<Record<string, string>>([{}, { lat: "13" }, { lat: "north", lng: "100" }, { lat: "91", lng: "0" }])("posts without a location when it is %j", async (location) => {
+    redirectsTo(await submit({ ...valid, ...location }), "/profile")
+    expect(vi.mocked(setDoc).mock.calls[0][1]).not.toHaveProperty("location")
+  })
+
   it("ignores the empty file an empty input sends", async () => {
     redirectsTo(await submit(valid, [new File([], "")]), "/profile")
     expect(uploadBytes).not.toHaveBeenCalled()

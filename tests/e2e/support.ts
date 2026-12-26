@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
 import { Timestamp, doc, setDoc } from "firebase/firestore"
+import { toPostLocation, type Coordinates } from "../../app/lib/location"
 
 // keep in sync with app/lib/firebase.ts and firebase.json
 const PROJECT = "demo-trading-app"
@@ -59,7 +60,7 @@ export async function createUser(firstName: string, lastName: string, overrides:
   return user
 }
 
-export async function createPost(user: TestUser, id: string, fields: { type?: string, title: string, content: string, at?: Date }) {
+export async function createPost(user: TestUser, id: string, fields: { type?: string, title: string, content: string, at?: Date, location?: Coordinates }) {
   await (await admin()).withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "posts", id), {
     uid: user.uid,
     type: fields.type ?? "donation",
@@ -68,6 +69,7 @@ export async function createPost(user: TestUser, id: string, fields: { type?: st
     mediaPaths: [],
     mediaTypes: [],
     timestamp: Timestamp.fromDate(fields.at ?? new Date()),
+    ...(fields.location && { location: toPostLocation(fields.location) }),
   }))
 }
 

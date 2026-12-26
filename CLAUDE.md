@@ -96,6 +96,7 @@ Fields:
 - type: string ("exchange", "donation", "request")
 - mediaPaths: array[string] (storage paths of the post's photos and videos, max size = 5)
 - mediaTypes: array[string] (same length as mediaPaths: "image" or "video" for each)
+- location: map (optional: {lat: number, lng: number, geohash: string}. Where the author was when posting, rounded to 2 decimals (about 1 km) because posts are public. Missing on older posts and when the author didn't share it; Near Me leaves those out. Near Me queries location.geohash, see app/lib/location.ts and app/lib/feed.ts)
 - status: string (request posts only: "open", "reserved", "completed"; missing means "open". Set to "reserved" in the same transaction in which the owner accepts a donation for it, and back to "open" in the same transaction that cancels that donation; set to "completed" in the same transaction that completes a donation for it. While reserved or completed no one else can offer or accept a donation for it, and the home page hides it. A "partial" status may be added later so several givers can donate toward one goal)
 - reservedBy: string (the accepted donation id the request is reserved for, which the rules check; removed when the request reopens)
 - completedBy: string (the donation id that completed the request, which the rules check)

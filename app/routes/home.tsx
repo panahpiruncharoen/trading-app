@@ -1,8 +1,9 @@
 import { auth } from "~/lib/firebase"
-import { createFeed, type Feed } from "~/lib/feed"
+import { createFeed, getSearchTerms, type Feed, type PostList } from "~/lib/feed"
+import { DEFAULT_RADIUS, formatDistance, getPosition, RadiusList, type Coordinates } from "~/lib/location"
 import type { PostMedia } from "~/lib/images"
 import { PostMediaList } from "~/components/post-media"
-import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { UserContext } from "~/lib/context"
 import type { Route } from "./+types/home";
 import { NavLink, useNavigate } from "react-router";
@@ -21,6 +22,14 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select"
 import { getPostType } from "~/lib/post-types"
 import { GiftButton } from "~/components/donations"
 import type { RequestStatus } from "~/lib/donations"
@@ -50,9 +59,10 @@ type PostProps = {
   timestamp: string
   content: string
   media: PostMedia[]
+  distanceKm?: number
 }
 
-function Post({id, uid, username, type, status, title, timestamp, content, media}: PostProps) {
+function Post({id, uid, username, type, status, title, timestamp, content, media, distanceKm}: PostProps) {
   // posts made before types existed have no type
   const postType = getPostType(type)
   return(
@@ -62,7 +72,7 @@ function Post({id, uid, username, type, status, title, timestamp, content, media
           <NavLink to={`/profile/${uid}`} className="hover:underline">{username}</NavLink>
         </CardTitle>
         <CardDescription>
-          Posted on {timestamp}
+          Posted on {timestamp}{distanceKm !== undefined && ` · ${formatDistance(distanceKm)}`}
         </CardDescription>
         {postType && (
           <CardAction>
@@ -94,7 +104,7 @@ function Post({id, uid, username, type, status, title, timestamp, content, media
 // how far below the screen the end of the list can be when the next batch starts loading
 const LOAD_AHEAD = "600px"
 
-function PostFeed({ feed }: { feed: Feed }) {
+function PostFeed({ feed, emptyMessage = "No posts yet" }: { feed: PostList, emptyMessage?: string }) {
   const state = useSyncExternalStore(feed.subscribe, feed.getState, feed.getState)
   const { posts, status } = state
   const endRef = useRef<HTMLDivElement>(null)
@@ -114,7 +124,7 @@ function PostFeed({ feed }: { feed: Feed }) {
   return (
     <div className="w-full flex flex-col gap-4 items-center justify-center">
       {posts.map((post) => (
-        <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} status={post.status} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} media={post.media}/>
+        <Post key={post.id} id={post.id} uid={post.uid} username={post.username} type={post.type} status={post.status} title={post.title} timestamp={post.timestamp.toDate().toLocaleDateString("en-GB")} content={post.content} media={post.media} distanceKm={post.distanceKm}/>
       ))}
       <div ref={endRef} />
       {status === "loading" && (
@@ -130,15 +140,161 @@ function PostFeed({ feed }: { feed: Feed }) {
         </div>
       )}
       {status === "done" && posts.length === 0 && (
-        <p className="text-sm text-muted-foreground">No posts yet</p>
+        <p className="text-sm text-muted-foreground">{emptyMessage}</p>
       )}
     </div>
   )
 }
 
+const SearchModeList = [
+  { label: "Terms", value: "terms" },
+  { label: "Near Me", value: "near" },
+] as const
+type SearchMode = typeof SearchModeList[number]["value"]
+
+type Results = {
+  list: PostList
+  summary: string
+  emptyMessage: string
+  // where a Near Me search was made from
+  origin?: Coordinates
+}
+
+// the search bar and the posts below it: every post, or the results of the last search
+function PostSearch({ feed, canPost }: { feed: Feed, canPost: boolean }) {
+  const navigate = useNavigate()
+  const [mode, setMode] = useState<SearchMode>("terms")
+  const [text, setText] = useState("")
+  const [radius, setRadius] = useState(DEFAULT_RADIUS)
+  const [results, setResults] = useState<Results | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  // counts searches, so a location that arrives after the user moved on is ignored
+  const latest = useRef(0)
+
+  function reset() {
+    latest.current++
+    setLocating(false)
+    setError(null)
+  }
+
+  function showAll() {
+    reset()
+    setResults(null)
+    setText("")
+  }
+
+  function showNear(origin: Coordinates, radiusKm: number) {
+    const list = feed.near(origin, radiusKm)
+    list.loadMore()
+    setResults({
+      list,
+      origin,
+      summary: `Posts within ${radiusKm} km, nearest first. Posts without a location aren't included`,
+      emptyMessage: `No posts found within ${radiusKm} km. Try a longer distance`,
+    })
+  }
+
+  function searchTerms() {
+    // an empty search goes back to every post
+    if (getSearchTerms(text).length === 0) return showAll()
+    reset()
+    const list = feed.search(text)
+    list.loadMore()
+    setResults({
+      list,
+      summary: `Results for "${text.trim()}"`,
+      emptyMessage: `No posts match "${text.trim()}"`,
+    })
+  }
+
+  async function searchNear() {
+    reset()
+    const search = latest.current
+    setLocating(true)
+    try {
+      const origin = await getPosition()
+      if (search !== latest.current) return
+      showNear(origin, radius)
+    } catch (error) {
+      if (search !== latest.current) return
+      setResults(null)
+      setError(error instanceof Error ? error.message : "Your location isn't available right now")
+    }
+    setLocating(false)
+  }
+
+  function onSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    if (mode === "near") searchNear()
+    else searchTerms()
+  }
+
+  function changeMode(next: SearchMode) {
+    reset()
+    setMode(next)
+  }
+
+  function changeRadius(next: number) {
+    setRadius(next)
+    // results on screen follow the distance, from the position they were made from
+    if (results?.origin) showNear(results.origin, next)
+  }
+
+  return (
+    <>
+      <div className="w-full flex flex-col items-center justify-center gap-2 my-5">
+        <form role="search" onSubmit={onSubmit} className="w-1/2">
+          <Field orientation="horizontal">
+            <Select items={SearchModeList} value={mode} onValueChange={(value) => value && changeMode(value)}>
+              <SelectTrigger aria-label="Search by">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {SearchModeList.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {mode === "terms" ? (
+              <Input type="search" aria-label="Search posts" placeholder="Search..." value={text} onChange={(event) => setText(event.target.value)} />
+            ) : (
+              <Select items={RadiusList} value={radius} onValueChange={(value) => value && changeRadius(value)}>
+                <SelectTrigger aria-label="Distance" className="flex-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {RadiusList.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
+            <Button type="submit" disabled={locating}>{locating ? "Locating..." : "Search"}</Button>
+            {canPost && (
+              <Button type="button" variant="outline" onClick={() => navigate("/post")}>Post</Button>
+            )}
+          </Field>
+        </form>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {results && (
+          <div className="flex w-1/2 items-center justify-between gap-2 text-sm text-muted-foreground">
+            <p>{results.summary}</p>
+            <Button type="button" variant="link" size="sm" onClick={showAll}>Show all</Button>
+          </div>
+        )}
+      </div>
+      <PostFeed feed={results?.list ?? feed} emptyMessage={results?.emptyMessage} />
+    </>
+  )
+}
+
 export default function Home({loaderData}: Route.ComponentProps) {
   const {user, loading} = useContext(UserContext)
-  const navigate = useNavigate()
   if( loading) {return null}
   return (
     <>
@@ -160,16 +316,7 @@ export default function Home({loaderData}: Route.ComponentProps) {
           </>
         )}
       </div>
-      <div className="w-full flex items-center justify-center m-5">
-        <Field orientation="horizontal" className="w-1/2">
-          <Input type="search" placeholder="Search..." />
-          <Button>Search</Button>
-          {user && (
-            <Button type="button" variant="outline" onClick={() => navigate("/post")}>Post</Button>
-          )}
-        </Field>
-      </div>
-      <PostFeed feed={loaderData} />
+      <PostSearch feed={loaderData} canPost={!!user} />
     </>
   );
 
