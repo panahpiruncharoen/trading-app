@@ -86,6 +86,16 @@ test("adds images picked one after another and can remove them", async ({ page }
   await expect(card(page, "Rice").locator("img")).toHaveCount(2)
 })
 
+// chrome plays the clip whatever it is called, so this stands in for a small iphone video
+test("converts a small .mov instead of uploading it as it is", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "other browsers may refuse the mislabelled clip")
+  await mediaInput(page).setInputFiles({ ...clip, name: "clip.mov", mimeType: "video/quicktime" })
+  const preview = page.locator("form video")
+  await expect(preview).toHaveCount(1)
+  const type = await preview.evaluate(async (element: HTMLVideoElement) => (await (await fetch(element.src)).blob()).type)
+  expect(type).toMatch(/^video\/(mp4|webm)$/)
+})
+
 test("stops at 5 photos and videos", async ({ page }) => {
   await mediaInput(page).setInputFiles(Array.from({ length: 4 }, (_, i) => png(`${i}.png`)))
   await expect(mediaInput(page)).toBeEnabled()
