@@ -2,7 +2,7 @@ import type { Route } from "./+types/profile";
 import { NavLink, useNavigate, useSearchParams } from "react-router";
 import { redirect, Form } from "react-router";
 import { auth, db } from "~/lib/firebase"
-import { getPostMedia, type PostMedia } from "~/lib/images"
+import { getPostMedia, type PostMedia } from "~/lib/post-media"
 import { PostMediaList } from "~/components/post-media"
 import { CountryList } from "~/lib/countries"
 import { updateProfile } from "firebase/auth";

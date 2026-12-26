@@ -4,7 +4,7 @@ import { BATCH_SIZE, createFeed, getSearchTerms, matchesTerms, type PostList } f
 import { toPostLocation } from "~/lib/location"
 
 vi.mock("~/lib/firebase", () => ({ db: {} }))
-vi.mock("~/lib/images", () => ({ getPostMedia: async () => [] }))
+vi.mock("~/lib/post-media", () => ({ getPostMedia: async () => [] }))
 vi.mock("firebase/firestore", () => ({
   // queries keep their collection and cursor, so the fake server below can answer them
   collection: (_db: unknown, name: string) => name,

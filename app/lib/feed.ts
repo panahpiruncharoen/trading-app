@@ -4,7 +4,7 @@ import {
 } from "firebase/firestore"
 import { db } from "~/lib/firebase"
 import { fromSnapshot, getRequestStatus, isClosed, type RequestStatus } from "~/lib/donations"
-import { getPostMedia, type PostMedia } from "~/lib/images"
+import { getPostMedia, type PostMedia } from "~/lib/post-media"
 import { distanceTo, geohashRanges, type Coordinates } from "~/lib/location"
 
 export const BATCH_SIZE = 20

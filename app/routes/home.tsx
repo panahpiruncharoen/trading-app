@@ -1,7 +1,7 @@
 import { auth } from "~/lib/firebase"
 import { createFeed, getSearchTerms, type Feed, type PostList } from "~/lib/feed"
 import { DEFAULT_RADIUS, formatDistance, getPosition, RadiusList, type Coordinates } from "~/lib/location"
-import type { PostMedia } from "~/lib/images"
+import type { PostMedia } from "~/lib/post-media"
 import { PostMediaList } from "~/components/post-media"
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { UserContext } from "~/lib/context"

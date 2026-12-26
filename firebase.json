@@ -5,6 +5,10 @@
   "storage": {
     "rules": "storage.rules"
   },
+  "functions": {
+    "source": "functions",
+    "ignore": ["node_modules", "*.test.js", "*-debug.log"]
+  },
   "emulators": {
     "auth": {
       "port": 9099
