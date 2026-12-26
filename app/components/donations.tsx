@@ -9,7 +9,8 @@ import {
   fromSnapshot,
   getAllowedActions,
   isClosed,
-  isVisible,
+  getSection,
+  nextSectionChange,
   closeInactiveOffers,
   offerDonation,
   REQUEST_COMPLETED,
@@ -20,6 +21,7 @@ import {
   updateDonation,
   type Donation,
   type DonationAction,
+  type DonationSection,
   type DonationStatus,
 } from "~/lib/donations"
 import { cn } from "~/lib/utils"
@@ -264,7 +266,7 @@ export function DonationDialog({ donationId, onOpenChange }: DonationDialogProps
             <DonationTracker donation={donation} isGiver={isGiver} partner={partnerName ?? "..."} />
             {donation.status === "completed" && donation.closedAt && (
               <p className="text-xs text-muted-foreground">
-                Completed on {donation.closedAt.toLocaleDateString("en-GB")}. It leaves your active donations after 3 days.
+                Completed on {donation.closedAt.toLocaleDateString("en-GB")}. It is listed in your History.
               </p>
             )}
             {!isGiver && donation.status === "accepted" && !donation.giverSent && (
@@ -368,32 +370,56 @@ export function GiftButton({ post, className }: GiftButtonProps) {
   )
 }
 
-type DonationListProps = {
-  uid: string
-  // only donations with this user, as on their chat page
-  partnerUid?: string
-  onOpen: (id: string) => void
-  // shown when there is nothing to list
-  empty?: React.ReactNode
-}
-
-export function DonationList({ uid, partnerUid, onOpen, empty = null }: DonationListProps) {
+// the user's donations split into the sections of getSection, kept up to date; a donation
+// moves from inactive to history while the page is open, when its 3 days are up
+export function useDonationSections(uid: string) {
   const donations = useDonations(uid)
-  const [names, setNames] = useState<Record<string, string>>({})
-  // compared with the server's closedAt on every render, not a timer
-  const visible = donations.filter((donation) =>
-    isVisible(donation) && (!partnerUid || partnerOf(donation, uid) === partnerUid))
-  const partners = [...new Set(visible.map((donation) => partnerOf(donation, uid)))].join(",")
+  const [now, setNow] = useState(() => Date.now())
   // pending offers are checked when they appear, and again whenever one of the user's
   // donations completes, as that may have fulfilled their request
-  const pending = donations.filter((donation) => donation.status === "requested")
   const checkKey = donations
     .filter((donation) => donation.status === "requested" || donation.status === "completed")
     .map((donation) => `${donation.id}:${donation.status}`).join(",")
 
   useEffect(() => {
+    const pending = donations.filter((donation) => donation.status === "requested")
     if (pending.length > 0) closeInactiveOffers(db, pending)
   }, [checkKey])
+
+  const current = Math.max(now, Date.now())
+  const next = nextSectionChange(donations, current)
+  useEffect(() => {
+    if (next === null) return
+    // setTimeout overflows past about 24.8 days; a section change is at most 3 days away
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()) + 1000)
+    return () => clearTimeout(timer)
+  }, [next])
+
+  const sections: Record<DonationSection, Donation[]> = { active: [], inactive: [], history: [] }
+  const section = new Map<string, DonationSection>()
+  for (const donation of donations) {
+    const key = getSection(donation, current)
+    sections[key].push(donation)
+    section.set(donation.id, key)
+  }
+  // the exchanges page lists active and inactive donations together, newest change first
+  const listed = donations.filter((donation) => section.get(donation.id) !== "history")
+  return { ...sections, current: listed, section }
+}
+
+type DonationListProps = {
+  uid: string
+  donations: Donation[]
+  onOpen: (id: string) => void
+  // when given, each row is marked with its section, as Active or Inactive
+  section?: Map<string, DonationSection>
+  // shown when there is nothing to list
+  empty?: React.ReactNode
+}
+
+export function DonationList({ uid, donations, onOpen, section, empty = null }: DonationListProps) {
+  const [names, setNames] = useState<Record<string, string>>({})
+  const partners = [...new Set(donations.map((donation) => partnerOf(donation, uid)))].join(",")
 
   useEffect(() => {
     const missing = partners.split(",").filter((partner) => partner && !(partner in names))
@@ -402,10 +428,10 @@ export function DonationList({ uid, partnerUid, onOpen, empty = null }: Donation
       .then((entries) => setNames((names) => ({ ...names, ...Object.fromEntries(entries) })))
   }, [partners])
 
-  if (visible.length === 0) return empty
+  if (donations.length === 0) return empty
   return (
     <div className="flex flex-col gap-1">
-      {visible.map((donation) => {
+      {donations.map((donation) => {
         const isGiver = donation.giverUid === uid
         const partner = partnerOf(donation, uid)
         return (
@@ -420,6 +446,7 @@ export function DonationList({ uid, partnerUid, onOpen, empty = null }: Donation
               <span className="block truncate font-medium">{donation.postTitle}</span>
               <span className="block truncate text-sm text-muted-foreground">
                 {isGiver ? "To" : "From"} {names[partner] ?? "..."}
+                {section?.has(donation.id) && <> · {section.get(donation.id) === "active" ? "Active" : "Inactive"}</>}
               </span>
             </span>
             <DonationStatusBadge status={donation.status} />
