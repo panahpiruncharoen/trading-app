@@ -267,7 +267,7 @@ function AttachmentPreview({ attachment, onRemove }: { attachment: NonNullable<A
   return (
     <div className="flex w-full items-center gap-2">
       {"compressing" in attachment ? (
-        <p className="text-sm text-muted-foreground">Compressing... {Math.round(attachment.compressing * 100)}%</p>
+        <p className="text-sm text-muted-foreground">Compressing... {Math.round(attachment.compressing * 100)}%. Keep this tab open</p>
       ) : mediaTypeOf(attachment.file.type) === "video" ? (
         <video src={attachment.url} muted playsInline className="h-20 rounded-lg bg-black" />
       ) : (

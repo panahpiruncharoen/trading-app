@@ -339,6 +339,7 @@ export default function Post({ actionData }: Route.ComponentProps) {
                     ))}
                   </div>
                 )}
+                {compressing && <p className="text-sm text-muted-foreground">Keep this tab open while your video is compressing</p>}
                 {attachmentError && <p className="text-sm text-destructive">{attachmentError}</p>}
               </div>
             </div>

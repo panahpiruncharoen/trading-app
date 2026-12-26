@@ -96,6 +96,50 @@ test("converts a small .mov instead of uploading it as it is", async ({ page, br
   expect(type).toMatch(/^video\/(mp4|webm)$/)
 })
 
+test("waits while the tab is hidden during compression, then finishes", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "other browsers may refuse the mislabelled clip")
+  // playwright's tabs always count as visible, so hiding is simulated
+  await page.evaluate(() => {
+    const state = window as unknown as { setHidden: (hidden: boolean) => void }
+    state.setHidden = (hidden) => {
+      Object.defineProperty(document, "hidden", { value: hidden, configurable: true })
+      document.dispatchEvent(new Event("visibilitychange"))
+    }
+  })
+  await mediaInput(page).setInputFiles({ ...clip, name: "clip.mov", mimeType: "video/quicktime" })
+  // hides the tab partway through
+  await page.waitForFunction(() => {
+    const percent = Number(document.body.innerText.match(/(\d+)%/)?.[1] ?? 0)
+    if (percent < 10) return false
+    ;(window as unknown as { setHidden: (hidden: boolean) => void }).setHidden(true)
+    return true
+  })
+  // longer than the whole clip, so it would have finished if it had kept playing
+  await page.waitForTimeout(2500)
+  const preview = page.locator("form video")
+  await expect(preview).toHaveCount(0)
+  const hint = page.getByText("Keep this tab open")
+  await expect(hint).toBeVisible()
+
+  await page.evaluate(() => (window as unknown as { setHidden: (hidden: boolean) => void }).setHidden(false))
+  await expect(preview).toHaveCount(1)
+  await expect(hint).toHaveCount(0)
+  // the wait isn't recorded; seeking past the end finds the length when the file doesn't store it
+  const length = await preview.evaluate(async (element: HTMLVideoElement) => {
+    const video = document.createElement("video")
+    video.src = element.src
+    await new Promise((resolve) => { video.onloadedmetadata = resolve })
+    if (Number.isFinite(video.duration)) return video.duration
+    await new Promise((resolve) => {
+      video.ontimeupdate = resolve
+      video.currentTime = Number.MAX_SAFE_INTEGER
+    })
+    return video.duration
+  })
+  expect(length).toBeGreaterThan(0.5)
+  expect(length).toBeLessThan(2)
+})
+
 test("stops at 5 photos and videos", async ({ page }) => {
   await mediaInput(page).setInputFiles(Array.from({ length: 4 }, (_, i) => png(`${i}.png`)))
   await expect(mediaInput(page)).toBeEnabled()

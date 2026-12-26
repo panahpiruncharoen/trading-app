@@ -117,7 +117,8 @@ function recordingType() {
 
 const UNCONVERTIBLE = "This video's format may not play for others, and it couldn't be converted. Try an MP4 (H.264) video"
 
-// re-encodes by playing the video into a canvas and recording it, so it takes as long as the video lasts;
+// re-encodes by playing the video into a canvas and recording it, so it takes as long as the video lasts
+// and waits while the tab is hidden;
 // onProgress gets 0 to 1
 export async function compressVideo(file: File, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<File> {
   const video = await loadVideo(file)
@@ -184,19 +185,40 @@ async function reencode(file: File, video: HTMLVideoElement, onProgress?: (done:
     onProgress?.(Math.min(1, video.currentTime / video.duration))
     requestAnimationFrame(draw)
   }
+  let fail: (error: unknown) => void = () => {}
+  const ended = new Promise<void>((resolve, reject) => {
+    video.onended = () => resolve()
+    fail = reject
+  })
+  // a hidden tab stops drawing while the video plays on, which would record a frozen picture,
+  // so both wait until the tab is shown again
+  function followVisibility() {
+    if (document.hidden) {
+      video.pause()
+      if (recorder.state === "recording") recorder.pause()
+      return
+    }
+    if (recorder.state === "paused") recorder.resume()
+    // pausing before playback has started rejects with AbortError; it plays again once the tab is shown
+    video.play().catch((error) => { if (error?.name !== "AbortError") fail(error) })
+  }
   const abort = () => video.dispatchEvent(new Event("ended"))
   signal?.addEventListener("abort", abort)
   try {
     await audio.resume()
+    signal?.throwIfAborted()
     recorder.start(1000)
-    await video.play()
+    document.addEventListener("visibilitychange", followVisibility)
+    followVisibility()
     draw()
-    await new Promise<void>((resolve) => { video.onended = () => resolve() })
+    await ended
     drawing = false
+    document.removeEventListener("visibilitychange", followVisibility)
     recorder.stop()
     await stopped
   } finally {
     drawing = false
+    document.removeEventListener("visibilitychange", followVisibility)
     signal?.removeEventListener("abort", abort)
     if (recorder.state !== "inactive") recorder.stop()
     stream.getTracks().forEach((track) => track.stop())
