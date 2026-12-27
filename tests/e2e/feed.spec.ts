@@ -74,6 +74,23 @@ test.describe("home feed", () => {
     await expect(card(page, "Rice")).toBeVisible()
   })
 
+  test("asks before loading past a long run of hidden posts", async ({ page }) => {
+    const alice = await createUser("Alice", "Smith")
+    const bob = await createUser("Bob", "Jones")
+    await createPost(alice, "old", { title: "Rice", content: "x", at: new Date(Date.UTC(2026, 9, 1)) })
+    // the first batch and the 3 automatic ones are all Bob's own posts
+    for (let i = 0; i < 80; i++) {
+      await createPost(bob, `p${i}`, { title: `Post ${i}`, content: "x", at: new Date(Date.UTC(2026, 10, 1, 0, i)) })
+    }
+    await login(page, bob)
+    const more = page.getByRole("button", { name: "Load more" })
+    await expect(more).toBeVisible()
+    await expect(page.locator("[data-slot=card]")).toHaveCount(0)
+    await more.click()
+    await expect(card(page, "Rice")).toBeVisible()
+    await expect(more).toBeHidden()
+  })
+
   test("says when there are no posts", async ({ page }) => {
     await page.goto("/")
     await expect(page.getByText("No posts yet")).toBeVisible()

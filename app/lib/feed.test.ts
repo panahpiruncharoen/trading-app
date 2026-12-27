@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { getDoc, getDocsFromServer } from "firebase/firestore"
-import { BATCH_SIZE, createFeed } from "~/lib/feed"
+import { BATCH_SIZE, createFeed, MAX_AUTO_LOADS } from "~/lib/feed"
 
 vi.mock("~/lib/firebase", () => ({ db: {} }))
 vi.mock("~/lib/post-media", () => ({ getPostMedia: async () => [] }))
@@ -102,6 +102,38 @@ it("moves past a batch that is entirely hidden", async () => {
   expect(feed.getState()).toEqual({ posts: [], status: "idle" })
   await feed.loadMore()
   expect(ids(feed)).toEqual(["visible"])
+})
+
+it("pauses when batches keep leaving the end on the screen, even if each adds a post, until asked for more", async () => {
+  // one visible post per batch
+  stored = Array.from({ length: 20 }, (_, i) => [
+    ...makePosts(BATCH_SIZE - 1, "me").map((post) => ({ ...post, id: `${post.id}-${i}` })),
+    { id: `visible${i}`, uid: "alice" },
+  ]).flat()
+  const feed = createFeed("me")
+  await feed.loadMore()
+  for (let i = 0; i < 10; i++) await feed.reportEnd(true)
+  expect(feed.getState().status).toBe("paused")
+  expect(queries("posts")).toHaveLength(1 + MAX_AUTO_LOADS)
+
+  await feed.loadMore()
+  expect(feed.getState().status).toBe("idle")
+  for (let i = 0; i < 10; i++) await feed.reportEnd(true)
+  expect(feed.getState().status).toBe("paused")
+  expect(queries("posts")).toHaveLength(2 * (1 + MAX_AUTO_LOADS))
+  expect(ids(feed)).toEqual(Array.from({ length: 2 * (1 + MAX_AUTO_LOADS) }, (_, i) => `visible${i}`))
+})
+
+it("does not pause while each batch pushes the end off the screen", async () => {
+  stored = makePosts(BATCH_SIZE * 10)
+  const feed = createFeed("me")
+  await feed.loadMore()
+  for (let i = 0; i < MAX_AUTO_LOADS + 3; i++) {
+    await feed.reportEnd(false)
+    await feed.reportEnd(true)
+  }
+  expect(feed.getState().status).toBe("idle")
+  expect(ids(feed)).toHaveLength(BATCH_SIZE * (MAX_AUTO_LOADS + 4))
 })
 
 it("is done and empty when there are no posts", async () => {

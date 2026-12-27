@@ -100,12 +100,13 @@ function PostFeed({ feed }: { feed: Feed }) {
   const endRef = useRef<HTMLDivElement>(null)
 
   // observing again after every batch reports the end's position again, so loading continues
-  // when a batch was too short to push it off the screen
-  // after an error only the retry button loads more
+  // when a batch was too short to push it off the screen, until the feed pauses itself
+  // after an error or a pause only the button loads more
   useEffect(() => {
     if (state.status !== "idle" || !endRef.current) return
     const observer = new IntersectionObserver((entries) => {
-      if (entries.at(-1)?.isIntersecting) feed.loadMore()
+      const end = entries.at(-1)
+      if (end) feed.reportEnd(end.isIntersecting)
     }, { rootMargin: `0px 0px ${LOAD_AHEAD} 0px` })
     observer.observe(endRef.current)
     return () => observer.disconnect()
@@ -122,6 +123,9 @@ function PostFeed({ feed }: { feed: Feed }) {
           <LoaderCircle className="size-4 animate-spin" aria-hidden />
           Loading posts...
         </div>
+      )}
+      {status === "paused" && (
+        <Button type="button" variant="outline" className="mb-4" onClick={() => feed.loadMore()}>Load more</Button>
       )}
       {status === "error" && (
         <div role="alert" className="flex flex-col items-center gap-2 pb-4">

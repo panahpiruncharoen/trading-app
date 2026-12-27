@@ -7,6 +7,9 @@ import { fromSnapshot, getRequestStatus, isClosed, type RequestStatus } from "~/
 import { getPostMedia, type PostMedia } from "~/lib/post-media"
 
 export const BATCH_SIZE = 20
+// batches loaded in a row without the end of the list leaving the screen, before asking to continue;
+// otherwise a long run of hidden posts would be read, and billed, on every visit
+export const MAX_AUTO_LOADS = 3
 
 export type FeedPost = {
   id: string
@@ -22,8 +25,9 @@ export type FeedPost = {
 
 export type FeedState = {
   posts: FeedPost[]
-  // idle: more posts may be left; done: every post has been loaded
-  status: "idle" | "loading" | "error" | "done"
+  // idle: more posts may be left; paused: the same, but only loadMore continues;
+  // done: every post has been loaded
+  status: "idle" | "paused" | "loading" | "error" | "done"
 }
 
 export type Feed = ReturnType<typeof createFeed>
@@ -44,6 +48,8 @@ export function createFeed(uid?: string) {
   let cursor: QueryDocumentSnapshot | undefined
   // read once and shared by every batch
   let gifted: Set<string> | undefined
+  // batches loaded by reportEnd since the end of the list was last off the screen
+  let autoLoads = 0
   const usernames = new Map<string, Promise<string>>()
   const listeners = new Set<() => void>()
 
@@ -86,7 +92,7 @@ export function createFeed(uid?: string) {
 
   // never rejects: a failure is kept in the state, and calling this again retries the same batch
   // a batch can add no posts when all of them are hidden from this user
-  async function loadMore() {
+  async function loadBatch() {
     if (state.status === "loading" || state.status === "done") return
     setState({ ...state, status: "loading" })
     try {
@@ -115,8 +121,30 @@ export function createFeed(uid?: string) {
     }
   }
 
+  // for the first batch and the buttons, which allow another run of automatic batches
+  function loadMore() {
+    autoLoads = 0
+    return loadBatch()
+  }
+
+  // called with whether the end of the list is on or near the screen
+  async function reportEnd(near: boolean) {
+    if (!near) {
+      autoLoads = 0
+      return
+    }
+    if (state.status !== "idle") return
+    if (autoLoads >= MAX_AUTO_LOADS) {
+      setState({ ...state, status: "paused" })
+      return
+    }
+    autoLoads++
+    await loadBatch()
+  }
+
   return {
     loadMore,
+    reportEnd,
     getState: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener)
