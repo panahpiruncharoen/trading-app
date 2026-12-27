@@ -89,6 +89,22 @@ test.describe("your own profile", () => {
     await expect(card(page, "Rice")).toContainText("2 bags")
     await expect(page.getByText("Changed")).toBeHidden()
   })
+
+  test("deletes a post after confirming", async ({ page }) => {
+    await createPost(alice, "p1", { type: "request", title: "Rice", content: "2 bags" })
+    await login(page, alice)
+    await page.goto("/profile")
+    await card(page, "Rice").getByRole("button", { name: "Delete" }).click()
+    await page.getByRole("button", { name: "Keep it" }).click()
+    await expect(page.getByText("Delete this post?")).toBeHidden()
+
+    await card(page, "Rice").getByRole("button", { name: "Delete", exact: true }).click()
+    await page.getByRole("button", { name: "Yes, delete post" }).click()
+    await expect(page).toHaveURL("/profile")
+    await expect(page.getByText("No posts yet")).toBeVisible()
+    await page.reload()
+    await expect(page.getByText("No posts yet")).toBeVisible()
+  })
 })
 
 test.describe("someone else's profile", () => {

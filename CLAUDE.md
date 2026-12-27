@@ -112,6 +112,8 @@ Fields:
 
 Path: /posts/{postId}
 
+Owners can delete their posts, except a request that is reserved or completed: its status is what limits it to one donation, so it has to stay.
+
 Fields:
 - content: string
 - timestamp: timestamp
@@ -145,7 +147,7 @@ Path: /donations/{postId}_{giverUid}_{attempt}
 
 A gift offered for a request post (see app/lib/donations.ts). A new attempt can only be created once the previous one is rejected or cancelled, so a giver never has two open donations for the same request. Once any donation for a request is completed, the post is marked completed in the same write and takes no more offers from anyone; the rules reject completing a donation that leaves its request open. Documents are never deleted; they are the transaction history.
 
-Status flow: requested → accepted | rejected | cancelled | inactive; accepted → cancelled (by the giver only, since they may already have sent the items; or disputed by either side once the giver has confirmed sending) → completed when both confirmations are true. An offer still requested when its request post is completed by another donation is closed as inactive by whichever side's donation list sees it first (closeInactiveOffers). Lists (getSection): /exchanges shows one list where open donations (requested, accepted, disputed) are marked Active and rejected and inactive ones are marked Inactive for 3 days after closedAt, then move to /history; cancelled and completed ones go to /history straight away. Each donation is in exactly one list. The chat page shows no donation list, only the donation dialog opened by ?donation={id}.
+Status flow: requested → accepted | rejected | cancelled | inactive; accepted → cancelled (by the giver only, since they may already have sent the items; or disputed by either side once the giver has confirmed sending) → completed when both confirmations are true. An offer can only be accepted while its request post exists and is open. An offer still requested when its request post is completed by another donation or deleted is closed as inactive by whichever side's donation list sees it first (closeInactiveOffers). Lists (getSection): /exchanges shows one list where open donations (requested, accepted, disputed) are marked Active and rejected and inactive ones are marked Inactive for 3 days after closedAt, then move to /history; cancelled and completed ones go to /history straight away. Each donation is in exactly one list. The chat page shows no donation list, only the donation dialog opened by ?donation={id}.
 
 Fields:
 - postId: string

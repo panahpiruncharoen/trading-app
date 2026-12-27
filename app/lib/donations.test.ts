@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  canDeletePost,
   canOfferAgain,
   getAllowedActions,
   getDonationId,
@@ -150,6 +151,17 @@ describe("getLatest", () => {
   it("picks the highest attempt", () => {
     expect(getLatest([])).toBeUndefined()
     expect(getLatest([donation({ attempt: 0 }), donation({ attempt: 2 }), donation({ attempt: 1 })])?.attempt).toBe(2)
+  })
+})
+
+describe("canDeletePost", () => {
+  it("keeps only requests that are reserved or completed", () => {
+    expect(canDeletePost({ type: "request" })).toBe(true)
+    expect(canDeletePost({ type: "request", status: "open" })).toBe(true)
+    expect(canDeletePost({ type: "request", status: "reserved" })).toBe(false)
+    expect(canDeletePost({ type: "request", status: "completed" })).toBe(false)
+    expect(canDeletePost({ type: "donation" })).toBe(true)
+    expect(canDeletePost({})).toBe(true)
   })
 })
 

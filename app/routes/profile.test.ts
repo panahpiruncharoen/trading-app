@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { updateProfile } from "firebase/auth"
 import { deleteDoc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore"
+import { deleteObject } from "firebase/storage"
 import { clientAction, clientLoader } from "~/routes/profile"
 
 const auth = vi.hoisted(() => ({
@@ -8,11 +9,12 @@ const auth = vi.hoisted(() => ({
   currentUser: null as { uid: string, email: string } | null,
 }))
 
-vi.mock("~/lib/firebase", () => ({ auth, db: {} }))
+vi.mock("~/lib/firebase", () => ({ auth, db: {}, storage: {} }))
 vi.mock("~/lib/post-media", () => ({
   getPostMedia: async (paths: string[] = [], types: string[] = []) => paths.map((path, i) => ({ url: `url:${path}`, type: types[i] ?? "image" })),
 }))
 vi.mock("firebase/auth", () => ({ updateProfile: vi.fn() }))
+vi.mock("firebase/storage", () => ({ deleteObject: vi.fn(), ref: (_storage: unknown, path: string) => path }))
 vi.mock("firebase/firestore", () => ({
   collection: vi.fn(),
   deleteDoc: vi.fn(),
@@ -62,6 +64,7 @@ beforeEach(() => {
   vi.mocked(setDoc).mockResolvedValue()
   vi.mocked(updateDoc).mockResolvedValue()
   vi.mocked(deleteDoc).mockResolvedValue()
+  vi.mocked(deleteObject).mockResolvedValue()
 })
 
 describe("profile clientLoader", () => {
@@ -134,6 +137,49 @@ describe("profile clientAction", () => {
       vi.mocked(updateDoc).mockRejectedValue(new Error("permission-denied"))
       vi.spyOn(console, "error").mockImplementation(() => {})
       expect(await submit(edit)).toBe("Could not save your post, please try again")
+    })
+  })
+
+  describe("deletePost", () => {
+    const remove = { intent: "deletePost", postId: "post1" }
+
+    it.each([
+      { type: "donation" },
+      { type: "exchange" },
+      { type: "request" },
+      { type: "request", status: "open" },
+      {},
+    ])("deletes the post and its files (%o)", async (post) => {
+      docs["posts/post1"] = { ...post, mediaPaths: ["posts/user1/post1/0", "posts/user1/post1/1"] }
+      redirectsTo(await submit(remove), "/profile")
+      expect(deleteDoc).toHaveBeenCalledWith("posts/post1")
+      expect(vi.mocked(deleteObject).mock.calls.map(([path]) => path)).toEqual(["posts/user1/post1/0", "posts/user1/post1/1"])
+    })
+
+    it.each(["reserved", "completed"])("keeps a %s request", async (status) => {
+      docs["posts/post1"] = { type: "request", status, mediaPaths: ["posts/user1/post1/0"] }
+      expect(await submit(remove)).toMatch(/can't be deleted/)
+      expect(deleteDoc).not.toHaveBeenCalled()
+      expect(deleteObject).not.toHaveBeenCalled()
+    })
+
+    it("is done when the post is already gone", async () => {
+      redirectsTo(await submit(remove), "/profile")
+      expect(deleteDoc).not.toHaveBeenCalled()
+    })
+
+    it("keeps the files when the delete is refused", async () => {
+      docs["posts/post1"] = { type: "request", mediaPaths: ["posts/user1/post1/0"] }
+      vi.mocked(deleteDoc).mockRejectedValue(new Error("permission-denied"))
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      expect(await submit(remove)).toBe("Could not delete your post, please try again")
+      expect(deleteObject).not.toHaveBeenCalled()
+    })
+
+    it("still succeeds when a file can't be deleted, as it is swept later", async () => {
+      docs["posts/post1"] = { type: "donation", mediaPaths: ["posts/user1/post1/0"] }
+      vi.mocked(deleteObject).mockRejectedValue(new Error("unavailable"))
+      redirectsTo(await submit(remove), "/profile")
     })
   })
 
