@@ -88,7 +88,10 @@ service cloud.firestore {
           && !('reservedBy' in request.resource.data)
           && releasesPost(getAfter(/databases/$(database)/documents/donations/$(resource.data.reservedBy)).data, postId))
       );
-      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      // a reserved or completed request has to stay, as its status is what stops a second donation for it
+      // posts made before types existed have no type; keep in sync with canDeletePost in app/lib/donations.ts
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid
+        && (resource.data.get('type', '') != 'request' || resource.data.get('status', 'open') == 'open');
     }
 
     match /users/{uid} {
@@ -227,7 +230,8 @@ service cloud.firestore {
       }
       // completing a donation must leave its request completed too, normally by marking it in
       // the same write, so a modified client can't complete one and keep collecting offers;
-      // a request that was removed has nothing left to close
+      // only a donation accepted before requests were reserved can find its request removed,
+      // and it has nothing left to close
       function closesRequest() {
         let post = /databases/$(database)/documents/posts/$(resource.data.postId);
         return !existsAfter(post) || getAfter(post).data.get('status', 'open') == 'completed';
@@ -275,12 +279,11 @@ service cloud.firestore {
           && (closesWith('rejected')
             || (request.resource.data.status == 'accepted' && request.resource.data.closedAt == null
               && !blockedEither(resource.data.giverUid, resource.data.requesterUid)
-              // a removed request can still be accepted; an open one is reserved for this donation
-              // in the same write, and a reserved or completed one can't be accepted
-              && (!exists(postPath())
-                || (postOpen(resource.data.postId)
-                  && getAfter(postPath()).data.get('status', 'open') == 'reserved'
-                  && getAfter(postPath()).data.reservedBy == donationId)))))
+              // the request must still exist and be open, and is reserved for this donation in the same
+              // write; reading a removed request fails, so an offer for one can't be accepted
+              && postOpen(resource.data.postId)
+              && getAfter(postPath()).data.get('status', 'open') == 'reserved'
+              && getAfter(postPath()).data.reservedBy == donationId)))
         // either side can cancel an open donation; once someone has confirmed delivery
         // it becomes disputed instead, keeping the items reserved until it is resolved;
         // after accepting, the requester can't cancel until the giver confirms sending, as the
@@ -295,12 +298,11 @@ service cloud.firestore {
               && (!exists(postPath()) || get(postPath()).data.get('reservedBy', null) != donationId
                 || getAfter(postPath()).data.get('status', 'open') == 'open')))
         // an offer still waiting for an answer when its request was completed by another donation
-        // is closed as inactive by either side, see closeInactiveOffers in app/lib/donations.ts
+        // or deleted is closed as inactive by either side, see closeInactiveOffers in app/lib/donations.ts
         || ((isGiver() || isRequester()) && resource.data.status == 'requested'
           && changes(['status','updatedAt','closedAt'])
           && closesWith('inactive')
-          && exists(postPath())
-          && postStatus(resource.data.postId) == 'completed')
+          && (!exists(postPath()) || postStatus(resource.data.postId) == 'completed'))
         // each side confirms only their own half of the delivery, the giver first
         || (isGiver() && resource.data.status in ['accepted', 'disputed'] && !resource.data.giverSent
           && changes(['giverSent','status','updatedAt','closedAt'])

@@ -1,12 +1,13 @@
 import type { Route } from "./+types/profile";
-import { NavLink, useNavigate, useSearchParams } from "react-router";
+import { NavLink, useNavigate, useNavigation, useSearchParams } from "react-router";
 import { redirect, Form } from "react-router";
-import { auth, db } from "~/lib/firebase"
+import { auth, db, storage } from "~/lib/firebase"
 import { getPostMedia, type PostMedia } from "~/lib/post-media"
 import { PostMediaList } from "~/components/post-media"
 import { CountryList } from "~/lib/countries"
 import { updateProfile } from "firebase/auth";
 import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
+import { deleteObject, ref } from "firebase/storage";
 import { LogoutButton } from "~/components/logout-button"
 import { Button } from "~/components/ui/button"
 import {
@@ -29,7 +30,7 @@ import {
 import { Input } from "~/components/ui/input"
 import { Label } from "~/components/ui/label"
 import { getPostType } from "~/lib/post-types"
-import { cancelDonationsBetween, getRequestStatus, type RequestStatus } from "~/lib/donations"
+import { canDeletePost, cancelDonationsBetween, getRequestStatus, type RequestStatus } from "~/lib/donations"
 import { GiftButton } from "~/components/donations"
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
@@ -99,6 +100,34 @@ export async function clientAction({
       console.error(error)
       return "Could not save your post, please try again"
     }
+    return redirect("/profile")
+  }
+  if (intent === "deletePost") {
+    const postId = String(formData.get("postId") ?? "")
+    if (!postId) {
+      return "Could not delete your post, please try again"
+    }
+    const post = doc(db, "posts", postId)
+    let mediaPaths: string[] = []
+    try {
+      const snapshot = await getDoc(post)
+      const data = snapshot.data()
+      // already deleted, e.g. by a double click or in another tab
+      if (!data) {
+        return redirect("/profile")
+      }
+      if (!canDeletePost(data)) {
+        return "This request can't be deleted, as you have already accepted an offer for it"
+      }
+      mediaPaths = data.mediaPaths ?? []
+      // only the author can delete, and never a reserved or completed request, see firestore.rules
+      await deleteDoc(post)
+    } catch (error) {
+      console.error(error)
+      return "Could not delete your post, please try again"
+    }
+    // after the post, so a refused delete never loses its files; any left behind are swept daily, see functions/sweep.js
+    await Promise.allSettled(mediaPaths.map((path) => deleteObject(ref(storage, path))))
     return redirect("/profile")
   }
   if (intent === "block" || intent === "unblock") {
@@ -171,12 +200,15 @@ type ProfilePostProps = {
   media: PostMedia[],
   canEdit: boolean,
   isEditing: boolean,
+  isDeleting: boolean,
   error: string | null | undefined,
   onEdit: () => void,
+  onDelete: () => void,
   onCancel: () => void,
 }
 
-function ProfilePost({id, uid, type, status, title, timestamp, content, media, canEdit, isEditing, error, onEdit, onCancel}: ProfilePostProps) {
+function ProfilePost({id, uid, type, status, title, timestamp, content, media, canEdit, isEditing, isDeleting, error, onEdit, onDelete, onCancel}: ProfilePostProps) {
+  const navigation = useNavigation()
   // posts made before types existed have no type
   const postType = getPostType(type)
   if (isEditing) {
@@ -231,12 +263,30 @@ function ProfilePost({id, uid, type, status, title, timestamp, content, media, c
             {canEdit && (
               <Button type="button" variant="outline" size="sm" onClick={onEdit}>Edit</Button>
             )}
+            {canEdit && canDeletePost({ type, status }) && (
+              <Button type="button" variant="destructive" size="sm" onClick={onDelete}>Delete</Button>
+            )}
           </CardAction>
         )}
       </CardHeader>
       <CardContent>
         <p className="whitespace-pre-wrap">{content}</p>
         <PostMediaList media={media} />
+        {isDeleting && canDeletePost({ type, status }) && (
+          <Form method="post" className="mt-4 flex flex-col gap-2 rounded-lg border border-destructive/30 p-3 text-sm">
+            <input type="hidden" name="intent" value="deletePost" />
+            <input type="hidden" name="postId" value={id} />
+            <p>
+              Delete this post? This can't be undone.
+              {type === "request" && " Any offers you haven't answered will be closed."}
+            </p>
+            <div className="flex gap-2">
+              <Button type="submit" variant="destructive" disabled={navigation.state !== "idle"}>Yes, delete post</Button>
+              <Button type="button" variant="outline" onClick={onCancel}>Keep it</Button>
+            </div>
+          </Form>
+        )}
+        {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
       </CardContent>
       {type === "request" && !canEdit && (
         <CardFooter className="flex-col gap-2">
@@ -254,6 +304,9 @@ export default function Profile({ loaderData, actionData }: Route.ComponentProps
   // only the owner can edit, even if ?edit is in the url
   const isEditing = isOwnProfile && searchParams.has("edit")
   const editingPostId = isOwnProfile ? searchParams.get("editPost") : null
+  const deletingPostId = isOwnProfile ? searchParams.get("deletePost") : null
+  // the post an error belongs to, if any
+  const activePostId = editingPostId ?? deletingPostId
   return <>
     <div id="top-bar" className="flex gap-5 me-5 mt-3 justify-end">
       <NavLink to="/">home</NavLink>
@@ -365,7 +418,7 @@ export default function Profile({ loaderData, actionData }: Route.ComponentProps
               <ProfileRow label="Email" value={loaderData.email} />
               <ProfileRow label="Member since" value={loaderData.createdAt} />
             </div>
-            {!editingPostId && actionData}
+            {!activePostId && actionData}
           </CardContent>
         )}
       </Card>
@@ -381,8 +434,10 @@ export default function Profile({ loaderData, actionData }: Route.ComponentProps
               uid={loaderData.uid}
               canEdit={isOwnProfile}
               isEditing={post.id === editingPostId}
-              error={post.id === editingPostId ? actionData : null}
+              isDeleting={post.id === deletingPostId}
+              error={post.id === activePostId ? actionData : null}
               onEdit={() => setSearchParams({editPost: post.id})}
+              onDelete={() => setSearchParams({deletePost: post.id})}
               onCancel={() => setSearchParams({})}
             />
           ))

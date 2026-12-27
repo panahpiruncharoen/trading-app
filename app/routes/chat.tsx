@@ -17,7 +17,7 @@ import {
   where,
 } from "firebase/firestore";
 import { LogoutButton } from "~/components/logout-button"
-import { DonationDialog, DonationList } from "~/components/donations"
+import { DonationDialog } from "~/components/donations"
 import { Bubble, BubbleContent, BubbleGroup } from "~/components/ui/bubble"
 import { Button } from "~/components/ui/button"
 import { Input } from "~/components/ui/input"
@@ -285,10 +285,9 @@ type ConversationProps = {
   partnerUid: string,
   partnerName: string,
   messages: Message[],
-  onOpenDonation: (id: string) => void,
 }
 
-function Conversation({uid, partnerUid, partnerName, messages, onOpenDonation}: ConversationProps) {
+function Conversation({uid, partnerUid, partnerName, messages}: ConversationProps) {
   const fetcher = useFetcher<typeof clientAction>()
   const formRef = useRef<HTMLFormElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -323,7 +322,6 @@ function Conversation({uid, partnerUid, partnerName, messages, onOpenDonation}: 
         <CardTitle>
           <NavLink to={`/profile/${partnerUid}`} className="hover:underline">{partnerName}</NavLink>
         </CardTitle>
-        <DonationList uid={uid} partnerUid={partnerUid} onOpen={onOpenDonation} />
       </CardHeader>
       <CardContent className="flex flex-col gap-4 h-[60vh] overflow-y-auto">
         {conversation.length === 0 && (
@@ -388,7 +386,7 @@ export default function Chat({ loaderData }: Route.ComponentProps) {
   const { user } = useContext(UserContext)
   const messages = useMessages(user?.uid)
   const { partnerUid, partnerName } = loaderData
-  // set when a gift was just offered, or a donation was picked from the list
+  // set when a gift was just offered, so its donation opens on top of the conversation
   const [searchParams, setSearchParams] = useSearchParams()
   const donationId = searchParams.get("donation")
   function openDonation(id: string | null) {
@@ -408,7 +406,7 @@ export default function Chat({ loaderData }: Route.ComponentProps) {
       <div className="w-full flex justify-center gap-4 mt-10">
         <Conversations uid={user.uid} messages={messages} partnerUid={partnerUid} />
         {partnerUid && partnerName ? (
-          <Conversation uid={user.uid} partnerUid={partnerUid} partnerName={partnerName} messages={messages} onOpenDonation={openDonation} />
+          <Conversation uid={user.uid} partnerUid={partnerUid} partnerName={partnerName} messages={messages} />
         ) : (
           <Card className="w-1/2">
             <CardContent>

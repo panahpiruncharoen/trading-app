@@ -169,6 +169,23 @@ describe("posts", () => {
     await assertFails(deleteDoc(doc(as("bob"), "posts/p1")))
     await assertSucceeds(deleteDoc(doc(as("alice"), "posts/p1")))
   })
+
+  it("can be deleted while it is a request only if that is open", async () => {
+    const request = { uid: "alice", type: "request", title: "Rice" }
+    for (const status of ["reserved", "completed"]) {
+      await seed("posts/p1", { ...request, status })
+      await assertFails(deleteDoc(doc(as("alice"), "posts/p1")))
+    }
+    await seed("posts/p1", { ...request, status: "open" })
+    await assertSucceeds(deleteDoc(doc(as("alice"), "posts/p1")))
+    // no status yet means open
+    await seed("posts/p1", request)
+    await assertSucceeds(deleteDoc(doc(as("alice"), "posts/p1")))
+    for (const type of ["exchange", "donation"]) {
+      await seed("posts/p1", { ...request, type })
+      await assertSucceeds(deleteDoc(doc(as("alice"), "posts/p1")))
+    }
+  })
 })
 
 describe("users", () => {
@@ -517,12 +534,41 @@ describe("donations", () => {
     await assertFails(setDoc(doc(as("carol"), "donations/req1_carol_0"), donation("carol")))
   })
 
-  it("can't be accepted once the request is completed, but can once it is removed", async () => {
+  it("can't be accepted once the request is completed or removed", async () => {
     await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
     await seed("posts/req1", { uid: "bob", type: "request", title: "Rice", content: "need rice", mediaPaths: [], mediaTypes: [], status: "completed", completedBy: "req1_alice_0" })
     await assertFails(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
     await env.withSecurityRulesDisabled((context) => deleteDoc(doc(context.firestore(), "posts/req1")))
-    await assertSucceeds(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
+    await assertFails(change(as("bob"), { status: "accepted" }, "req1_carol_0"))
+    // it can still be turned down
+    await assertSucceeds(change(as("bob"), { status: "rejected", closedAt: serverTimestamp() }, "req1_carol_0"))
+  })
+
+  it("can't be accepted twice by deleting the request in between", async () => {
+    await seedDonation()
+    await seed("donations/req1_carol_0", { ...donation("carol"), createdAt: Timestamp.now(), updatedAt: Timestamp.now() })
+    const db = as("bob")
+    // not by accepting and deleting in one write either
+    const batch = writeBatch(db)
+    batch.update(doc(db, "donations/req1_alice_0"), { status: "accepted", updatedAt: serverTimestamp() })
+    batch.delete(doc(db, "posts/req1"))
+    await assertFails(batch.commit())
+    await assertSucceeds(accept(db))
+    await assertFails(deleteDoc(doc(db, "posts/req1")))
+    await assertFails(accept(db, "req1_carol_0"))
+  })
+
+  it("is closed as inactive by either side once its request is deleted", async () => {
+    const inactive = { status: "inactive", closedAt: serverTimestamp() }
+    await seedDonation()
+    await assertSucceeds(deleteDoc(doc(as("bob"), "posts/req1")))
+    await assertFails(change(as("carol"), inactive))
+    await assertSucceeds(change(as("alice"), inactive))
+    await seedDonation()
+    await assertSucceeds(change(as("bob"), inactive))
+    // but not once it was accepted
+    await seedDonation({ status: "accepted" })
+    await assertFails(change(as("bob"), inactive))
   })
 
   // the request as it is once bob accepted alice's gift
