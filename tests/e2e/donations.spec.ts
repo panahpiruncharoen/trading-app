@@ -70,6 +70,12 @@ test("a gift goes from offer to completed, with both sides confirming", async ({
   await expect(dialog(page)).toContainText("Completed")
   await expect(step(page, "received")).toHaveAttribute("data-state", "done")
   await expect(step(page, "completed")).toHaveAttribute("data-state", "done")
+
+  // a completed donation goes straight to history
+  await page.goto("/history")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toContainText("Completed")
+  await page.goto("/exchanges")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toHaveCount(0)
 })
 
 test("a completed request takes no more offers from anyone", async ({ page, browser }) => {
@@ -198,8 +204,11 @@ test("blocking the requester cancels the open donation", async ({ page }) => {
   await page.goto(`/profile/${bob.uid}`)
   await page.getByRole("button", { name: "Block" }).click()
   await expect(page.getByRole("button", { name: "Unblock" })).toBeVisible()
-  await page.goto("/exchanges")
+  // a cancelled donation goes straight to history
+  await page.goto("/history")
   await expect(page.getByRole("button", { name: /Blankets/ })).toContainText("Cancelled")
+  await page.goto("/exchanges")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toHaveCount(0)
 })
 
 test("can't gift someone who blocked you", async ({ page }) => {
@@ -208,4 +217,38 @@ test("can't gift someone who blocked you", async ({ page }) => {
   await card(page, "Blankets").getByRole("button", { name: "Gift" }).click()
   await expect(page.getByText(/Could not send your offer/)).toBeVisible()
   await expect(page).toHaveURL("/")
+})
+
+test("an offer can't be accepted once its request is deleted, and is closed as inactive", async ({ page, browser }) => {
+  await login(page, alice)
+  await gift(page)
+  const bobPage = await signedIn(browser, bob)
+  await openOffer(bobPage)
+
+  // bob deletes the request in another tab while the offer is still open in this one
+  const otherTab = await bobPage.context().newPage()
+  await otherTab.goto("/profile")
+  await card(otherTab, "Blankets").getByRole("button", { name: "Delete" }).click()
+  await otherTab.getByRole("button", { name: "Yes, delete post" }).click()
+  await expect(otherTab.getByText("No posts yet")).toBeVisible()
+
+  await dialog(bobPage).getByRole("button", { name: "Accept" }).click()
+  await expect(dialog(bobPage)).toContainText("This donation's request has been deleted")
+
+  await page.goto("/exchanges")
+  await expect(page.getByRole("button", { name: /Blankets/ })).toContainText("Inactive")
+  await bobPage.goto("/exchanges")
+  await expect(bobPage.getByRole("button", { name: /Blankets.*Alice/ })).toContainText("Inactive")
+})
+
+test("a request can't be deleted once an offer for it is accepted", async ({ page, browser }) => {
+  await login(page, alice)
+  await gift(page)
+  const bobPage = await signedIn(browser, bob)
+  await openOffer(bobPage)
+  await bobPage.getByRole("button", { name: "Accept" }).click()
+  await expect(dialog(bobPage)).toContainText("Accepted")
+  await bobPage.goto("/profile?deletePost=req1")
+  await expect(card(bobPage, "Blankets").getByRole("button", { name: "Edit" })).toBeVisible()
+  await expect(bobPage.getByRole("button", { name: /delete/i })).toHaveCount(0)
 })

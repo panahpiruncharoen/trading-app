@@ -42,7 +42,7 @@ export const DonationStatusList: Record<DonationStatus, { label: string, descrip
   cancelled: { label: "Cancelled", description: "This donation was cancelled" },
   disputed: { label: "Disputed", description: "Only one side confirmed delivery; the items stay reserved until it's resolved" },
   completed: { label: "Completed", description: "Both sides confirmed delivery" },
-  inactive: { label: "Inactive", description: "The request was fulfilled by another donation before this offer was answered" },
+  inactive: { label: "Inactive", description: "The request was fulfilled by another donation or deleted before this offer was answered" },
 }
 
 const CLOSED: DonationStatus[] = ["rejected", "cancelled", "completed", "inactive"]
@@ -51,13 +51,28 @@ export function isClosed(status: DonationStatus) {
   return CLOSED.includes(status)
 }
 
-// closed donations stay in the active list for 3 days after the server stamps closedAt,
-// then drop out; the document itself is kept as history
+// where a donation is listed; each donation is in exactly one section at a time
+// - active: still underway (requested, accepted, disputed)
+// - inactive: rejected or inactive less than 3 days ago, on the exchanges page
+// - history: cancelled and completed ones straight away, and every other closed one after those 3 days
+export type DonationSection = "active" | "inactive" | "history"
+
 export const VISIBLE_AFTER_CLOSING_MS = 3 * 24 * 60 * 60 * 1000
 
-export function isVisible(donation: Donation, now = Date.now()) {
-  if (!isClosed(donation.status) || !donation.closedAt) return true
-  return donation.closedAt.getTime() + VISIBLE_AFTER_CLOSING_MS > now
+export function getSection(donation: Donation, now = Date.now()): DonationSection {
+  if (!isClosed(donation.status)) return "active"
+  if (donation.status === "cancelled" || donation.status === "completed") return "history"
+  // closedAt is only missing for a moment, before the server's timestamp is estimated
+  if (!donation.closedAt) return "inactive"
+  return donation.closedAt.getTime() + VISIBLE_AFTER_CLOSING_MS > now ? "inactive" : "history"
+}
+
+// when the next inactive donation moves to history, so a page left open can follow it
+export function nextSectionChange(donations: Donation[], now = Date.now()) {
+  const times = donations
+    .filter((donation) => getSection(donation, now) === "inactive" && donation.closedAt)
+    .map((donation) => donation.closedAt!.getTime() + VISIBLE_AFTER_CLOSING_MS)
+  return times.length > 0 ? Math.min(...times) : null
 }
 
 // one id per attempt, so the rules can tell whether the previous attempt is closed
@@ -178,6 +193,12 @@ export function getRequestStatus(data: { status?: unknown } | undefined): Reques
   return status === "completed" || status === "reserved" ? status : "open"
 }
 
+// a request that is reserved or completed stays, as its status is what stops a second donation
+// for it; keep in sync with the posts delete rule in firestore.rules
+export function canDeletePost(post: { type?: unknown, status?: unknown }) {
+  return post.type !== "request" || getRequestStatus(post) === "open"
+}
+
 export const REQUEST_COMPLETED = "This request has already been fulfilled"
 export const REQUEST_RESERVED = "This request has already accepted someone else's offer"
 
@@ -245,6 +266,9 @@ export async function updateDonation(db: Firestore, uid: string, id: string, act
     const post = touchesPost ? await transaction.get(postRef) : null
     const requestStatus = post?.exists() ? getRequestStatus(post.data()) : null
     const reservedForThis = requestStatus === "reserved" && post?.data()?.reservedBy === id
+    if (action === "accept" && requestStatus === null) {
+      throw new Error("This donation's request has been deleted, so it can no longer be accepted")
+    }
     if (action === "accept" && requestStatus === "completed") {
       throw new Error("This donation's request has already been fulfilled by someone else")
     }
@@ -257,7 +281,7 @@ export async function updateDonation(db: Firestore, uid: string, id: string, act
       updatedAt: serverTimestamp(),
       ...(isClosed(fields.status) ? { closedAt: serverTimestamp() } : {}),
     })
-    if (action === "accept" && requestStatus === "open") {
+    if (action === "accept") {
       transaction.update(postRef, { status: "reserved", reservedBy: id })
     }
     if (transition.status === "cancelled" && reservedForThis) {
@@ -274,17 +298,17 @@ export async function updateDonation(db: Firestore, uid: string, id: string, act
   return transition.status
 }
 
-// offers still waiting for an answer when their request was completed by another donation
-// are closed as inactive by whichever side sees them first; the other giver can't be reached
-// from the completing transaction, so this happens when either side's donation list loads
+// offers still waiting for an answer when their request was completed by another donation or
+// deleted are closed as inactive by whichever side sees them first; the other giver can't be
+// reached from the write that did it, so this happens when either side's donation list loads
 export async function closeInactiveOffers(db: Firestore, donations: Donation[]) {
   const pending = donations.filter((donation) => donation.status === "requested")
   const postIds = [...new Set(pending.map((donation) => donation.postId))]
   const posts = await Promise.all(postIds.map((postId) => getDoc(doc(db, "posts", postId))))
-  const completed = new Set(posts
-    .filter((post) => post.exists() && getRequestStatus(post.data()) === "completed")
+  const gone = new Set(posts
+    .filter((post) => !post.exists() || getRequestStatus(post.data()) === "completed")
     .map((post) => post.id))
-  const stale = pending.filter((donation) => completed.has(donation.postId))
+  const stale = pending.filter((donation) => gone.has(donation.postId))
   await Promise.all(stale.map((donation) => runTransaction(db, async (transaction) => {
     const ref = doc(db, "donations", donation.id)
     const snapshot = await transaction.get(ref)
