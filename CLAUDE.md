@@ -120,7 +120,7 @@ Fields:
 - type: string ("exchange", "donation", "request")
 - mediaPaths: array[string] (storage paths of the post's photos and videos, max size = 5)
 - mediaTypes: array[string] (same length as mediaPaths: "image" or "video" for each)
-- status: string (request posts only: "open", "reserved", "completed"; missing means "open". Set to "reserved" in the same transaction in which the owner accepts a donation for it, and back to "open" in the same transaction that cancels that donation; set to "completed" in the same transaction that completes a donation for it. While reserved or completed no one else can offer or accept a donation for it, and the home page hides it. A "partial" status may be added later so several givers can donate toward one goal)
+- status: string ("open", "reserved", "completed"; every new post is created as "open", and the rules require it. Posts made before this may have no status, which means "open". Only request posts change status so far: set to "reserved" in the same transaction in which the owner accepts a donation for it, and back to "open" in the same transaction that cancels that donation; set to "completed" in the same transaction that completes a donation for it. While reserved or completed no one else can offer or accept a donation for it, and the home page hides it. A "partial" status may be added later so several givers can donate toward one goal)
 - reservedBy: string (the accepted donation id the request is reserved for, which the rules check; removed when the request reopens)
 - completedBy: string (the donation id that completed the request, which the rules check)
 
