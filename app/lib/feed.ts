@@ -98,16 +98,16 @@ export function createFeed(uid?: string) {
     try {
       // getDocs would answer from its empty cache when offline, which looks like the end of the list
       const [batch, giftedIds] = await Promise.all([
-        getDocsFromServer(query(collection(db, "posts"), orderBy("timestamp", "desc"),
+        // requests that are reserved for someone's accepted gift or already completed take no more
+        // offers, so they are never read; needs the index in firestore.indexes.json
+        getDocsFromServer(query(collection(db, "posts"), where("status", "==", "open"), orderBy("timestamp", "desc"),
           ...(cursor ? [startAfter(cursor)] : []), limit(BATCH_SIZE))),
         gifted ?? (uid ? getGiftedPostIds(uid) : new Set<string>()),
       ])
       gifted = giftedIds
       const loaded = new Set(state.posts.map((post) => post.id))
-      // your own posts are on your profile page instead; requests that are reserved for someone's
-      // accepted gift or already completed take no more offers, so nobody sees them here
+      // your own posts are on your profile page instead
       const posts = await Promise.all(batch.docs.filter((post) => post.data().uid !== uid
-        && getRequestStatus(post.data()) === "open"
         && !giftedIds.has(post.id)
         && !loaded.has(post.id)).map(toFeedPost))
       cursor = batch.docs.at(-1) ?? cursor

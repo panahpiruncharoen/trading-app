@@ -15,13 +15,13 @@ vi.mock("firebase/firestore", () => ({
   startAfter: (cursor: { id: string }) => ({ after: cursor.id }),
   query: (name: string, ...parts: unknown[]) => ({
     name,
-    after: (parts.find((part) => part && typeof part === "object" && "after" in part) as { after: string } | undefined)?.after,
+    ...Object.assign({}, ...parts),
   }),
-  where: () => null,
+  where: (field: string, _op: string, value: string) => ({ [field]: value }),
 }))
 
-type Query = { name: string, after?: string }
-type Post = { id: string, uid: string }
+type Query = { name: string, after?: string, status?: string }
+type Post = { id: string, uid: string, status?: string }
 
 let stored: Post[]
 
@@ -46,10 +46,11 @@ beforeEach(() => {
   stored = []
   vi.mocked(getDoc).mockImplementation(async () => ({ data: () => ({ firstName: "Alice" }) }) as never)
   vi.mocked(getDocsFromServer).mockImplementation(async (q) => {
-    const { name, after } = q as unknown as Query
+    const { name, after, status } = q as unknown as Query
     if (name !== "posts") return snapshot([]) as never
-    const start = after ? stored.findIndex((post) => post.id === after) + 1 : 0
-    return snapshot(stored.slice(start, start + BATCH_SIZE)) as never
+    const matching = stored.filter((post) => (post.status ?? "open") === status)
+    const start = after ? matching.findIndex((post) => post.id === after) + 1 : 0
+    return snapshot(matching.slice(start, start + BATCH_SIZE)) as never
   })
 })
 
@@ -93,6 +94,18 @@ it("never shows the same post twice", async () => {
   await feed.loadMore()
   await feed.loadMore()
   expect(ids(feed)).toEqual([...first.map((post) => post.id), "new"])
+})
+
+it("never reads requests that are reserved or completed", async () => {
+  stored = [
+    ...makePosts(BATCH_SIZE, "bob").map((post) => ({ ...post, status: "reserved" })),
+    ...makePosts(BATCH_SIZE, "carol").map((post) => ({ ...post, status: "completed" })),
+    { id: "visible", uid: "alice" },
+  ]
+  const feed = createFeed("me")
+  await feed.loadMore()
+  expect(ids(feed)).toEqual(["visible"])
+  expect(queries("posts")).toHaveLength(1)
 })
 
 it("moves past a batch that is entirely hidden", async () => {

@@ -73,15 +73,6 @@ it("shows signed out visitors every post without reading any profiles", async ()
   expect(getDoc).not.toHaveBeenCalled()
 })
 
-it("hides requests that are reserved for an accepted gift or already completed", async () => {
-  serve(snapshot([
-    { id: "open", data: { uid: "alice", type: "request", title: "a" } },
-    { id: "reserved", data: { uid: "alice", type: "request", title: "b", status: "reserved", reservedBy: "reserved_bob_0" } },
-    { id: "completed", data: { uid: "alice", type: "request", title: "c", status: "completed", completedBy: "completed_bob_0" } },
-  ]))
-  expect((await loadPosts()).map((post) => post.id)).toEqual(["open"])
-})
-
 it("hides requests you already have an open gift for, but not ones whose gift was closed", async () => {
   serve(snapshot(["requested", "accepted", "disputed", "rejected", "cancelled", "other"].map((id) =>
     ({ id, data: { uid: "alice", type: "request", title: id } }))),
