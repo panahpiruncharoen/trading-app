@@ -55,7 +55,7 @@ async function seed(path: string, data: Record<string, unknown>) {
 }
 
 function post(uid: string, overrides: Record<string, unknown> = {}) {
-  return { uid, type: "donation", title: "Rice", content: "2 bags of rice", mediaPaths: [], mediaTypes: [], timestamp: serverTimestamp(), ...overrides }
+  return { uid, type: "donation", title: "Rice", content: "2 bags of rice", mediaPaths: [], mediaTypes: [], status: "open", timestamp: serverTimestamp(), ...overrides }
 }
 
 function profile(uid: string, overrides: Record<string, unknown> = {}) {
@@ -107,8 +107,17 @@ describe("posts", () => {
   it("rejects unknown types, extra fields and client timestamps", async () => {
     const db = as("alice")
     await assertFails(setDoc(doc(db, "posts/p1"), post("alice", { type: "sale" })))
-    await assertFails(setDoc(doc(db, "posts/p1"), post("alice", { status: "open" })))
+    await assertFails(setDoc(doc(db, "posts/p1"), post("alice", { extra: true })))
     await assertFails(setDoc(doc(db, "posts/p1"), post("alice", { timestamp: Timestamp.fromMillis(0) })))
+  })
+
+  it("needs new posts to start open", async () => {
+    const db = as("alice")
+    const { status, ...noStatus } = post("alice")
+    await assertFails(setDoc(doc(db, "posts/p1"), noStatus))
+    await assertFails(setDoc(doc(db, "posts/p1"), post("alice", { status: "reserved" })))
+    await assertFails(setDoc(doc(db, "posts/p1"), post("alice", { status: "completed" })))
+    await assertSucceeds(setDoc(doc(db, "posts/p1"), post("alice", { status: "open" })))
   })
 
   it("rejects empty or too long titles and content", async () => {

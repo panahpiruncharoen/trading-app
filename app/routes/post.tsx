@@ -127,6 +127,7 @@ export async function clientAction({
       content,
       mediaPaths,
       mediaTypes,
+      status: "open",
       timestamp: serverTimestamp(),
     })
   } catch (error) {

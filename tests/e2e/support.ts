@@ -67,6 +67,7 @@ export async function createPost(user: TestUser, id: string, fields: { type?: st
     content: fields.content,
     mediaPaths: [],
     mediaTypes: [],
+    status: "open",
     timestamp: Timestamp.fromDate(fields.at ?? new Date()),
   }))
 }

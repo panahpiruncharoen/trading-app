@@ -119,6 +119,7 @@ describe("post clientAction", () => {
       content: "2 bags of rice",
       mediaPaths: ["posts/user1/post1/0", "posts/user1/post1/1"],
       mediaTypes: ["image", "image"],
+      status: "open",
       timestamp: "now",
     })
   })

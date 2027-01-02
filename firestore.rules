@@ -48,13 +48,15 @@ service cloud.firestore {
     match /posts/{postId} {
       allow read: if true;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid','type','title','content','mediaPaths','mediaTypes','timestamp'])
+        && request.resource.data.keys().hasOnly(['uid','type','title','content','mediaPaths','mediaTypes','status','timestamp'])
         && request.resource.data.uid == request.auth.uid
         // keep in sync with app/lib/post-types.ts
         && request.resource.data.type in ['exchange', 'donation', 'request']
         && str(request.resource.data.title, 200)
         && str(request.resource.data.content, 5000)
         && validMedia(request.resource.data, postId)
+        // every new post starts open, so the field can be used in queries
+        && request.resource.data.status == 'open'
         && request.resource.data.timestamp == request.time;
       allow update: if signedIn() && (
         (resource.data.uid == request.auth.uid
