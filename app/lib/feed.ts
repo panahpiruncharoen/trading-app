@@ -41,7 +41,8 @@ async function getGiftedPostIds(uid: string) {
 }
 
 // the home page's posts, newest first, loaded one batch at a time
-// uid is the signed in user, if any
+// uid is the signed in user, if any; a feed is only valid for that user, so the home page
+// makes a new one when someone signs in or out
 export function createFeed(uid?: string) {
   let state: FeedState = { posts: [], status: "idle" }
   // the last post read, including hidden ones, so the next batch starts right after it
@@ -143,6 +144,7 @@ export function createFeed(uid?: string) {
   }
 
   return {
+    uid,
     loadMore,
     reportEnd,
     getState: () => state,

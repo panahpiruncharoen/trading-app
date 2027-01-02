@@ -5,7 +5,7 @@ import { PostMediaList } from "~/components/post-media"
 import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { UserContext } from "~/lib/context"
 import type { Route } from "./+types/home";
-import { NavLink, useNavigate } from "react-router";
+import { NavLink, useNavigate, useRevalidator } from "react-router";
 import { LoaderCircle } from "lucide-react"
 import { LogoutButton } from "~/components/logout-button"
 import { Button } from "~/components/ui/button"
@@ -143,6 +143,13 @@ function PostFeed({ feed }: { feed: Feed }) {
 export default function Home({loaderData}: Route.ComponentProps) {
   const {user, loading} = useContext(UserContext)
   const navigate = useNavigate()
+  const { revalidate } = useRevalidator()
+  // signing in or out in another tab changes the user here without a navigation, so the loader
+  // has to run again to make a feed for the new user
+  const uid = user?.uid
+  useEffect(() => {
+    if (!loading && loaderData.uid !== uid) revalidate()
+  }, [loading, loaderData, uid, revalidate])
   if( loading) {return null}
   return (
     <>

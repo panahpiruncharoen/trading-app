@@ -112,6 +112,31 @@ test.describe("home feed", () => {
     await expect(retry).toBeHidden()
   })
 
+  test("starts over as a visitor when you log out in another tab", async ({ page, context }) => {
+    const alice = await createUser("Alice", "Smith")
+    const bob = await createUser("Bob", "Jones")
+    const carol = await createUser("Carol", "Brown")
+    // Carol is only in the second batch, so her name isn't looked up before the logout
+    await createPost(carol, "old", { title: "Rice", content: "x", at: new Date(Date.UTC(2026, 9, 1)) })
+    for (let i = 0; i < 20; i++) {
+      await createPost(alice, `p${i}`, { title: `Post ${i}`, content: "x", at: new Date(Date.UTC(2026, 10, 1, 0, i)) })
+    }
+    await login(page, bob)
+    const cards = page.locator("[data-slot=card]")
+    await expect(cards).toHaveCount(20)
+
+    const other = await context.newPage()
+    await other.goto("/")
+    await other.getByRole("button", { name: "logout" }).click()
+    await expect(other.getByRole("link", { name: "login" })).toBeVisible()
+
+    await expect(page.getByRole("link", { name: "login" })).toBeVisible()
+    await expect(page.getByRole("link", { name: "Alice Smith" })).toHaveCount(0)
+    await cards.last().scrollIntoViewIfNeeded()
+    await expect(card(page, "Rice").getByRole("link", { name: "Member" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Retry" })).toBeHidden()
+  })
+
   test("links an author's name to their profile", async ({ page }) => {
     const alice = await createUser("Alice", "Smith")
     await createPost(alice, "p1", { title: "Rice", content: "2 bags of rice" })
